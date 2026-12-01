@@ -1,0 +1,2 @@
+Harmless test file created to verify GitHub push permissions on branch test-push-check.
+Safe to delete this branch after testing.
