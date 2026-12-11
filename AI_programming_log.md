@@ -862,4 +862,51 @@ public sealed class StarFlightAnimator
 2. **Unified Frame Timer & Power Efficiency:** Replaced the input-only timer with a single `_frameTimer` in `StarViewportPanel.cs` that automatically stops via `UpdateTimerActivity()` whenever no animation is running and no keys are held, avoiding idle CPU usage.
 3. **Cubic Easing vs. Linear Interpolation:** Linear `Lerp` starts and stops with jarring velocity discontinuities; `EaseInOutCubic` smoothly accelerates away from deep space and decelerates cleanly into orbit around `Sol`.
 4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
+
+---
+
+### Commit 2 — 3D Space Dust Motion Animation (`SpaceDustField.cs`)
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature3-3d_movement`
+
+#### Prompt 12 — Add 3D Dust Animation for Slow-Speed Motion Illusion
+> Create `SpaceDustField.cs` to simulate 180 local 3D dust motes around the camera eye position with seamless spatial wrapping, smooth edge fading, and velocity-scaled streak lines during both ambient slow-speed cruise and active star-to-star flight, plus a `Space Dust` toggle in `MainForm.cs`.
+
+#### Generated Code (`SpaceDustField.cs`)
+```csharp
+public sealed class SpaceDustField
+{
+    private const float HalfExtent = 12f;
+    private const float BoxSize = HalfExtent * 2f;
+    private const float IdleDriftSpeed = 1.8f;
+
+    private readonly Vector3[] _offsets;
+    private readonly float[] _brightness;
+
+    public void Update(float deltaSeconds, Camera3D camera, Vector3 cameraDeltaLightYears)
+    {
+        if (deltaSeconds <= 0f) return;
+
+        Vector3 relativeShift = -cameraDeltaLightYears - camera.Forward * (IdleDriftSpeed * deltaSeconds);
+        for (int i = 0; i < _offsets.Length; i++)
+        {
+            Vector3 p = _offsets[i] + relativeShift;
+            _offsets[i] = new Vector3(WrapAxis(p.X), WrapAxis(p.Y), WrapAxis(p.Z));
+        }
+    }
+
+    public void Render(Graphics g, Camera3D camera, int viewportWidth, int viewportHeight, Vector3 flightVelocityLightYearsPerSec)
+    {
+        // Projects camera-relative dust offsets and draws 3D velocity-aligned streaks or soft motes
+        // with boundary + depth alpha attenuation so particles never pop abruptly.
+    }
+}
+```
+
+#### Engineering Critique & Decisions
+1. **Camera-Relative Wrapping Box vs. Static World Dust:** Fixed world-space dust particles around Sol disappear as soon as the user pans or flies 30 ly away. Storing offsets relative to `Camera.EyePosition` and wrapping across `[−12, +12]` ly ensures infinite continuous dust anywhere in the 3D star chart with fixed memory (`180` vectors).
+2. **Edge-Fade Alpha Guard:** Without fading alpha near `±HalfExtent`, wrapping particles from back to front causes visible "popping" at the edges of the screen. Multiplying `edgeFade * depthFade` keeps transitions smooth.
+3. **True 3D Projected Streaks vs. 2D Screen-Space Rain:** Projecting both `offset` and `offset + streakTailWorld` creates perspective-accurate radial streaks radiating from the flight vanishing point instead of flat 2D lines.
+4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
 3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.

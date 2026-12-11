@@ -12,6 +12,7 @@ public class MainForm : Form
     private readonly ComboBox _datasetComboBox;
     private readonly CheckBox _properNamesOnlyCheckBox;
     private readonly CheckBox _showNamesCheckBox;
+    private readonly CheckBox _showDustCheckBox;
     private readonly Button _replayIntroButton;
     private readonly Button _resetViewButton;
     private readonly StarViewportPanel _viewport;
@@ -98,14 +99,30 @@ public class MainForm : Form
             Dock = DockStyle.Right,
             AutoSize = true,
             Checked = true,
-            Padding = new Padding(10, 4, 10, 0),
+            Padding = new Padding(8, 4, 8, 0),
             ForeColor = Color.WhiteSmoke,
             Font = new Font("Segoe UI", 9.5f),
-            Text = "Show Star Names"
+            Text = "Star Names"
         };
         _showNamesCheckBox.CheckedChanged += (_, _) =>
         {
             _viewport.ShowStarNames = _showNamesCheckBox.Checked;
+            _viewport.Focus();
+        };
+
+        _showDustCheckBox = new CheckBox
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            Checked = true,
+            Padding = new Padding(8, 4, 8, 0),
+            ForeColor = Color.WhiteSmoke,
+            Font = new Font("Segoe UI", 9.5f),
+            Text = "Space Dust"
+        };
+        _showDustCheckBox.CheckedChanged += (_, _) =>
+        {
+            _viewport.ShowSpaceDust = _showDustCheckBox.Checked;
             _viewport.Focus();
         };
 
@@ -154,6 +171,7 @@ public class MainForm : Form
         _topBar.Controls.Add(_datasetComboBox);
         _topBar.Controls.Add(_properNamesOnlyCheckBox);
         _topBar.Controls.Add(_showNamesCheckBox);
+        _topBar.Controls.Add(_showDustCheckBox);
         _topBar.Controls.Add(_replayIntroButton);
         _topBar.Controls.Add(_resetViewButton);
 

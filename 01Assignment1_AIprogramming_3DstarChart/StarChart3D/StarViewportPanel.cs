@@ -18,14 +18,17 @@ public sealed class StarViewportPanel : Panel
     private Star? _currentStar;
     private bool _properNamesOnly;
     private bool _showStarNames = true;
+    private bool _showSpaceDust = true;
     private readonly List<ProjectedStar> _projectedBuffer = new(4096);
     private readonly List<RectangleF> _placedLabelBounds = new(MaxLabelsPerFrame);
 
     private readonly StarFlightAnimator _animator = new();
+    private readonly SpaceDustField _dustField = new();
     private readonly HashSet<Keys> _pressedKeys = [];
     private readonly Timer _frameTimer;
     private readonly Stopwatch _frameClock = Stopwatch.StartNew();
     private double _lastFrameTimeSeconds;
+    private Vector3 _lastCameraEyePosition;
 
     private Point _lastMousePosition;
     private bool _isRotating;
@@ -53,8 +56,10 @@ public sealed class StarViewportPanel : Panel
         BackColor = Color.FromArgb(6, 8, 16);
 
         _lastFrameTimeSeconds = _frameClock.Elapsed.TotalSeconds;
+        _lastCameraEyePosition = Camera.EyePosition;
         _frameTimer = new Timer { Interval = 16 };
         _frameTimer.Tick += OnFrameTimerTick;
+        _frameTimer.Start();
     }
 
     /// <summary>
@@ -126,6 +131,33 @@ public sealed class StarViewportPanel : Panel
                 return;
             }
             _showStarNames = value;
+            Invalidate();
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether 3D ambient space-dust motion particles are rendered.
+    /// </summary>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool ShowSpaceDust
+    {
+        get => _showSpaceDust;
+        set
+        {
+            if (_showSpaceDust == value)
+            {
+                return;
+            }
+            _showSpaceDust = value;
+            if (_showSpaceDust)
+            {
+                EnsureFrameTimerRunning();
+            }
+            else
+            {
+                UpdateTimerActivity();
+            }
             Invalidate();
         }
     }
@@ -346,6 +378,11 @@ public sealed class StarViewportPanel : Panel
 
         DrawCurrentStarReticle(g);
 
+        if (_showSpaceDust)
+        {
+            _dustField.Render(g, Camera, Width, Height, _animator.CurrentVelocityLightYearsPerSec);
+        }
+
         if (_showStarNames)
         {
             DrawStarLabels(g);
@@ -379,7 +416,7 @@ public sealed class StarViewportPanel : Panel
 
     private void UpdateTimerActivity()
     {
-        if (!_animator.IsAnimating && _pressedKeys.Count == 0 && _frameTimer.Enabled)
+        if (!_showSpaceDust && !_animator.IsAnimating && _pressedKeys.Count == 0 && _frameTimer.Enabled)
         {
             _frameTimer.Stop();
         }
@@ -407,6 +444,16 @@ public sealed class StarViewportPanel : Panel
         if (_pressedKeys.Count > 0)
         {
             changed |= ApplyKeyboardMovement();
+        }
+
+        Vector3 currentEye = Camera.EyePosition;
+        Vector3 eyeDelta = currentEye - _lastCameraEyePosition;
+        _lastCameraEyePosition = currentEye;
+
+        if (_showSpaceDust)
+        {
+            _dustField.Update(deltaSeconds, Camera, eyeDelta);
+            changed = true;
         }
 
         UpdateTimerActivity();
