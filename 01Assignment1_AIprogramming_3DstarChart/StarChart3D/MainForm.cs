@@ -38,6 +38,7 @@ public class MainForm : Form
     private readonly NumericUpDown _jumpRangeInput;
     private readonly Button _goToStarButton;
     private readonly Button _planRouteButton;
+    private readonly Button _reverseRouteButton;
     private readonly Button _autopilotButton;
     private readonly Button _clearRouteButton;
     private readonly Label _routeStatusLabel;
@@ -45,6 +46,7 @@ public class MainForm : Form
     private readonly StarViewportPanel _viewport;
 
     private readonly Queue<Star> _autopilotQueue = new();
+    private PlannedRouteResult? _activePlannedRoute;
     private Star? _currentStar;
     private string _activeDatasetName = "hyg_stars.csv";
 
@@ -256,7 +258,7 @@ public class MainForm : Form
             _viewport.Focus();
         };
 
-        _routePlannerCard = CreateCardPanel(DockStyle.Bottom, 162);
+        _routePlannerCard = CreateCardPanel(DockStyle.Bottom, 186);
         _routePlannerCard.Padding = new Padding(10, 8, 10, 8);
 
         var plannerHeader = new Label
@@ -304,25 +306,31 @@ public class MainForm : Form
             Font = new Font("Segoe UI", 9.25f)
         };
 
-        _goToStarButton = CreateCommandButton("Go To", 74, Color.FromArgb(42, 74, 118), Color.FromArgb(85, 145, 210));
-        _goToStarButton.Location = new Point(10, 66);
-        _goToStarButton.Height = 30;
+        _goToStarButton = CreateCommandButton("Go To", 108, Color.FromArgb(42, 74, 118), Color.FromArgb(85, 145, 210));
+        _goToStarButton.Location = new Point(10, 64);
+        _goToStarButton.Height = 28;
         _goToStarButton.Click += (_, _) => ExecuteGoToStar();
 
-        _planRouteButton = CreateCommandButton("Plan", 82, Color.FromArgb(30, 62, 102), Color.FromArgb(75, 130, 195));
-        _planRouteButton.Location = new Point(90, 66);
-        _planRouteButton.Height = 30;
+        _planRouteButton = CreateCommandButton("Plan Route", 112, Color.FromArgb(30, 62, 102), Color.FromArgb(75, 130, 195));
+        _planRouteButton.Location = new Point(124, 64);
+        _planRouteButton.Height = 28;
         _planRouteButton.Click += (_, _) => ExecutePlanRoute();
 
-        _autopilotButton = CreateCommandButton("Auto-Pilot", 106, Color.FromArgb(20, 88, 86), Color.FromArgb(60, 165, 155));
-        _autopilotButton.Location = new Point(178, 66);
-        _autopilotButton.Height = 30;
+        _reverseRouteButton = CreateCommandButton("Reverse", 110, Color.FromArgb(52, 56, 92), Color.FromArgb(105, 115, 175));
+        _reverseRouteButton.Location = new Point(242, 64);
+        _reverseRouteButton.Height = 28;
+        _reverseRouteButton.Enabled = false;
+        _reverseRouteButton.Click += (_, _) => ExecuteReverseRoute();
+
+        _autopilotButton = CreateCommandButton("True Auto-Pilot", 226, Color.FromArgb(20, 88, 86), Color.FromArgb(60, 165, 155));
+        _autopilotButton.Location = new Point(10, 98);
+        _autopilotButton.Height = 28;
         _autopilotButton.Enabled = false;
         _autopilotButton.Click += (_, _) => StartRouteAutopilot();
 
-        _clearRouteButton = CreateCommandButton("Clear", 62, Color.FromArgb(34, 40, 56), BorderSubtle);
-        _clearRouteButton.Location = new Point(290, 66);
-        _clearRouteButton.Height = 30;
+        _clearRouteButton = CreateCommandButton("Clear", 110, Color.FromArgb(34, 40, 56), BorderSubtle);
+        _clearRouteButton.Location = new Point(242, 98);
+        _clearRouteButton.Height = 28;
         _clearRouteButton.Click += (_, _) =>
         {
             ClearPlannedRoute();
@@ -331,8 +339,8 @@ public class MainForm : Form
 
         _routeStatusLabel = new Label
         {
-            Location = new Point(10, 104),
-            Size = new Size(342, 48),
+            Location = new Point(10, 134),
+            Size = new Size(342, 44),
             ForeColor = Color.FromArgb(180, 208, 238),
             Font = new Font("Consolas", 8.25f),
             Text = "Enter a destination star and jump range."
@@ -344,6 +352,7 @@ public class MainForm : Form
         _routePlannerCard.Controls.Add(_jumpRangeInput);
         _routePlannerCard.Controls.Add(_goToStarButton);
         _routePlannerCard.Controls.Add(_planRouteButton);
+        _routePlannerCard.Controls.Add(_reverseRouteButton);
         _routePlannerCard.Controls.Add(_autopilotButton);
         _routePlannerCard.Controls.Add(_clearRouteButton);
         _routePlannerCard.Controls.Add(_routeStatusLabel);
@@ -713,17 +722,38 @@ public class MainForm : Form
 
         if (result is null)
         {
+            _activePlannedRoute = null;
             _viewport.PlannedRoute = null;
             _autopilotButton.Enabled = false;
+            _reverseRouteButton.Enabled = false;
             _routeStatusLabel.Text = $"No route to {destination.DisplayName} with {maxRange:F0} ly max jump.";
             return;
         }
 
+        _activePlannedRoute = result;
         _viewport.PlannedRoute = result.Waypoints;
         _autopilotButton.Enabled = result.HopCount > 0;
+        _reverseRouteButton.Enabled = result.HopCount > 0;
         _routeStatusLabel.Text =
-            $"Route to {destination.DisplayName}: {result.HopCount} hop(s), {result.TotalDistanceLightYears:F2} ly.\n" +
+            $"Route {result.Waypoints[0].DisplayName} -> {destination.DisplayName}: {result.HopCount} hop(s), {result.TotalDistanceLightYears:F2} ly.\n" +
             $"Click True Auto-Pilot or fly near line in Flight Mode.";
+        _viewport.Focus();
+    }
+
+    private void ExecuteReverseRoute()
+    {
+        if (_activePlannedRoute is null || _activePlannedRoute.Waypoints.Count < 2)
+        {
+            return;
+        }
+
+        _autopilotQueue.Clear();
+        _activePlannedRoute = RoutePlanner.Reverse(_activePlannedRoute);
+        _viewport.PlannedRoute = _activePlannedRoute.Waypoints;
+        _viewport.CompassTargetStar = _activePlannedRoute.Waypoints[^1];
+        _routeStatusLabel.Text =
+            $"Reversed: {_activePlannedRoute.Waypoints[0].DisplayName} -> {_activePlannedRoute.Waypoints[^1].DisplayName} " +
+            $"({_activePlannedRoute.HopCount} hop(s), {_activePlannedRoute.TotalDistanceLightYears:F2} ly).";
         _viewport.Focus();
     }
 
@@ -743,7 +773,8 @@ public class MainForm : Form
         }
 
         _autopilotQueue.Clear();
-        for (int i = 1; i < _viewport.PlannedRoute.Count; i++)
+        int startIndex = _currentStar is not null && _currentStar.Id == _viewport.PlannedRoute[0].Id ? 1 : 0;
+        for (int i = startIndex; i < _viewport.PlannedRoute.Count; i++)
         {
             _autopilotQueue.Enqueue(_viewport.PlannedRoute[i]);
         }
@@ -767,9 +798,11 @@ public class MainForm : Form
     private void ClearPlannedRoute()
     {
         _autopilotQueue.Clear();
+        _activePlannedRoute = null;
         _viewport.PlannedRoute = null;
         _viewport.CompassTargetStar = null;
         _autopilotButton.Enabled = false;
+        _reverseRouteButton.Enabled = false;
         _routeStatusLabel.Text = "Enter a destination star and jump range.";
     }
 

@@ -184,6 +184,16 @@ public static class RoutePlanner
         Math.Sqrt(DistanceSquared(a, b));
 
     /// <summary>
+    /// Returns a new <see cref="PlannedRouteResult"/> with its waypoint order reversed.
+    /// </summary>
+    public static PlannedRouteResult Reverse(PlannedRouteResult route)
+    {
+        ArgumentNullException.ThrowIfNull(route);
+        List<Star> reversed = route.Waypoints.Reverse().ToList();
+        return new PlannedRouteResult(reversed, route.TotalDistanceLightYears, route.MaxJumpRangeLightYears);
+    }
+
+    /// <summary>
     /// Finds the closest leg on <paramref name="waypoints"/> to <paramref name="positionLightYears"/>
     /// and returns the next waypoint index if within <paramref name="captureRadiusLightYears"/>.
     /// </summary>

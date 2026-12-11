@@ -1249,4 +1249,19 @@ public static double? EstimateTemperatureKelvin(double? colorIndex)
 1. **Throttled Proximity Scanning (5 Hz vs. 60 Hz):** Scanning all 10,306 stars for nearest proximity every 16 ms during manual flight is unnecessary because stars are multiple light-years apart. Throttling `UpdateFreeFlightProximity` to 0.20 s intervals keeps CPU overhead near zero while still updating `ACTIVE STAR SYSTEM` and `LOCAL STARS` immediately upon flying close to a star.
 2. **Off-Screen Compass Projection Behind Camera:** When a target star lies behind the camera (`camZ <= 0.1`), perspective division `camX / camZ` inverts signs and flips the screen direction. Computing the border arrow direction directly from `(camX, -camY)` in camera view space guarantees the edge arrow always points the shortest turn toward the target star.
 3. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded (**0 warnings, 0 errors**) and `StarChart3D.Tests` passed **39 / 39** checks.
-3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.
+
+---
+
+### Commit 10 — Input Lockouts During Autopilot / Route Lock & Route Direction Reversal
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 24 — Block Camera Rotation During Autopilot, Block Ship Controls Under Route Lock, and Add Route Reversal
+> Block mouse and keyboard camera rotation while autopilot/flight animation is running, block manual spaceship steering/throttle/boost when route-guidance lock is active (until arrival or Clear/`F`/`R`), and add `RoutePlanner.Reverse` with a `Reverse` button to flip any planned route's direction.
+
+#### Engineering Critique & Decisions
+1. **Preventing Camera Fighting During True Auto-Pilot:** Previously, dragging with the left mouse button or pressing arrow keys during `StarFlightAnimator` transit mutated `Camera.Yaw`/`Pitch` while `StarFlightAnimator` wasn't locking rotation, or allowed star clicks to interrupt mid-jump. Guarding `_isRotating`, `wasClick`, and arrow-key rotation checks with `!_animator.IsAnimating` keeps autopilot camera slewing smooth and uninterrupted.
+2. **Enforcing Strict Route-Guidance Lock:** Previously, pressing `WASD` broke out of route guidance. Removing manual override inside `UpdateFlightWithRouteGuidance` and gating `OnMouseWheel` throttle behind `!_routeGuidanceLocked` enforces full ship control lockout while locked onto a route corridor, while still allowing deliberate abort via `Clear`, `F`, or `R`.
+3. **Origin-Aware Reversed Autopilot:** When reversing a route (`Vega -> Sol`) while still at `Sol`, `StartRouteAutopilot` checks whether the current position matches `Waypoints[0]` so autopilot either flies `Waypoints[1..]` if already at the start or `Waypoints[0..]` if currently at the opposite end.
+4. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded (**0 warnings, 0 errors**) and `StarChart3D.Tests` passed **42 / 42** assertions.

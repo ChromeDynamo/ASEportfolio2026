@@ -164,6 +164,11 @@ internal static class Program
         AssertNear(0.75, ship.Throttle, 0.01, "AdjustThrottle increases throttle cleanly.");
         ship.AdjustThrottle(5.0f);
         AssertNear(1.0, ship.Throttle, 0.001, "AdjustThrottle clamps maximum throttle at 1.0.");
+
+        PlannedRouteResult reversed = RoutePlanner.Reverse(route);
+        AssertEqual(vega.Id, reversed.Waypoints[0].Id, "Reversed route starts at previous destination (Vega).");
+        AssertEqual(sol.Id, reversed.Waypoints[^1].Id, "Reversed route ends at previous origin (Sol).");
+        AssertNear(route.TotalDistanceLightYears, reversed.TotalDistanceLightYears, 0.001, "Reversed route preserves total distance.");
     }
 
     private static void AssertTrue(bool condition, string label)
