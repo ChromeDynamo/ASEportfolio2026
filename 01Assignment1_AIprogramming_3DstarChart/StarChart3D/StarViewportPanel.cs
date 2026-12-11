@@ -10,8 +10,13 @@ namespace StarChart3D;
 /// </summary>
 public sealed class StarViewportPanel : Panel
 {
+    private const int MaxLabelsPerFrame = 85;
+
     private StarCollection? _starCollection;
+    private bool _properNamesOnly;
+    private bool _showStarNames = true;
     private readonly List<ProjectedStar> _projectedBuffer = new(4096);
+    private readonly List<RectangleF> _placedLabelBounds = new(MaxLabelsPerFrame);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="StarViewportPanel"/> class.
@@ -44,6 +49,44 @@ public sealed class StarViewportPanel : Panel
         set
         {
             _starCollection = value;
+            Invalidate();
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether stars without an explicit proper name are filtered out.
+    /// </summary>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool ProperNamesOnly
+    {
+        get => _properNamesOnly;
+        set
+        {
+            if (_properNamesOnly == value)
+            {
+                return;
+            }
+            _properNamesOnly = value;
+            Invalidate();
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether star name labels are drawn in the 3D viewport.
+    /// </summary>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool ShowStarNames
+    {
+        get => _showStarNames;
+        set
+        {
+            if (_showStarNames == value)
+            {
+                return;
+            }
+            _showStarNames = value;
             Invalidate();
         }
     }
@@ -94,6 +137,11 @@ public sealed class StarViewportPanel : Panel
                 r * 2f);
         }
 
+        if (_showStarNames)
+        {
+            DrawStarLabels(g);
+        }
+
         DrawHudOverlay(g, _projectedBuffer.Count);
     }
 
@@ -105,7 +153,6 @@ public sealed class StarViewportPanel : Panel
             return;
         }
 
-        // Precompute camera basis once per frame instead of normalizing per star.
         Vector3 eye = Camera.EyePosition;
         Vector3 forward = Camera.Forward;
         Vector3 right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitZ));
@@ -116,7 +163,7 @@ public sealed class StarViewportPanel : Panel
         float halfW = Width * 0.5f;
         float halfH = Height * 0.5f;
 
-        foreach (Star star in _starCollection.Stars)
+        foreach (Star star in _starCollection.GetStars(_properNamesOnly))
         {
             Vector3 delta = star.PositionLightYears - eye;
             float camZ = Vector3.Dot(delta, forward);
@@ -141,6 +188,68 @@ public sealed class StarViewportPanel : Panel
 
             _projectedBuffer.Add(new ProjectedStar(star, new PointF(sx, sy), camZ, radius, color));
         }
+    }
+
+    private void DrawStarLabels(Graphics g)
+    {
+        _placedLabelBounds.Clear();
+
+        // Prioritize Sol, proper-named stars, then nearest/brightest stars to prevent text clutter.
+        List<ProjectedStar> labelCandidates = _projectedBuffer
+            .Where(p => p.Screen.X >= 8f && p.Screen.X <= Width - 80f && p.Screen.Y >= 8f && p.Screen.Y <= Height - 40f)
+            .OrderByDescending(p => p.Star.Id == 0 ? 10_000f : 0f)
+            .ThenByDescending(p => p.Star.HasProperName ? 1_000f : 0f)
+            .ThenBy(p => p.Depth + (float)p.Star.AbsoluteMagnitude * 2.5f)
+            .Take(MaxLabelsPerFrame * 4)
+            .ToList();
+
+        using var labelFont = new Font("Segoe UI", 8.25f, FontStyle.Regular);
+        using var solFont = new Font("Segoe UI", 8.75f, FontStyle.Bold);
+        using var properBrush = new SolidBrush(Color.FromArgb(225, 225, 240, 255));
+        using var catalogueBrush = new SolidBrush(Color.FromArgb(165, 165, 195, 225));
+        using var solBrush = new SolidBrush(Color.FromArgb(255, 255, 230, 140));
+
+        int drawn = 0;
+        foreach (ProjectedStar item in labelCandidates)
+        {
+            if (drawn >= MaxLabelsPerFrame)
+            {
+                break;
+            }
+
+            Font font = item.Star.Id == 0 ? solFont : labelFont;
+            string text = item.Star.DisplayName;
+            SizeF size = g.MeasureString(text, font);
+
+            float lx = item.Screen.X + item.Radius + 4f;
+            float ly = item.Screen.Y - size.Height * 0.5f;
+            var rect = new RectangleF(lx - 2f, ly - 1f, size.Width + 4f, size.Height + 2f);
+
+            if (OverlapsExistingLabel(rect))
+            {
+                continue;
+            }
+
+            Brush brush = item.Star.Id == 0
+                ? solBrush
+                : (item.Star.HasProperName ? properBrush : catalogueBrush);
+
+            g.DrawString(text, font, brush, lx, ly);
+            _placedLabelBounds.Add(rect);
+            drawn++;
+        }
+    }
+
+    private bool OverlapsExistingLabel(RectangleF candidate)
+    {
+        foreach (RectangleF existing in _placedLabelBounds)
+        {
+            if (existing.IntersectsWith(candidate))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static float ComputeStarRadius(Star star, float camZ)
@@ -172,8 +281,10 @@ public sealed class StarViewportPanel : Panel
     {
         using var font = new Font("Consolas", 9.5f);
         using var brush = new SolidBrush(Color.FromArgb(200, 170, 200, 240));
+        string filterMode = _properNamesOnly ? "Proper Names Only" : "All Stars";
+        int totalInMode = _properNamesOnly ? _starCollection?.ProperNamedCount ?? 0 : _starCollection?.Count ?? 0;
         string hud =
-            $"Visible Stars: {visibleCount:N0} / {_starCollection?.Count ?? 0:N0}   |   " +
+            $"Visible: {visibleCount:N0} / {totalInMode:N0} ({filterMode})   |   " +
             $"Cam Dist: {Camera.Distance:F1} ly   |   Target: ({Camera.Target.X:F1}, {Camera.Target.Y:F1}, {Camera.Target.Z:F1}) ly";
         g.DrawString(hud, font, brush, 14f, Height - 28f);
     }

@@ -6,7 +6,10 @@ namespace StarChart3D;
 public class MainForm : Form
 {
     private readonly StarCollection _starCollection;
+    private readonly Panel _topBar;
     private readonly Label _statusLabel;
+    private readonly CheckBox _properNamesOnlyCheckBox;
+    private readonly CheckBox _showNamesCheckBox;
     private readonly StarViewportPanel _viewport;
 
     /// <summary>
@@ -23,16 +26,54 @@ public class MainForm : Form
 
         _starCollection = StarCollection.LoadDefault();
 
-        _statusLabel = new Label
+        _topBar = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 36,
-            Padding = new Padding(12, 8, 12, 8),
-            BackColor = Color.FromArgb(18, 22, 32),
-            ForeColor = Color.LightSteelBlue,
-            Font = new Font("Segoe UI", 10f, FontStyle.Regular),
-            Text = $"Loaded {_starCollection.Count:N0} stars from HYG v4.1 ({_starCollection.ProperNamedCount:N0} proper-named, {_starCollection.Count - _starCollection.ProperNamedCount:N0} catalogue-named)."
+            Height = 42,
+            Padding = new Padding(12, 6, 12, 6),
+            BackColor = Color.FromArgb(18, 22, 32)
         };
+
+        _statusLabel = new Label
+        {
+            Dock = DockStyle.Left,
+            AutoSize = true,
+            Padding = new Padding(0, 5, 16, 0),
+            ForeColor = Color.LightSteelBlue,
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Regular)
+        };
+
+        _showNamesCheckBox = new CheckBox
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            Checked = true,
+            Padding = new Padding(10, 4, 10, 0),
+            ForeColor = Color.WhiteSmoke,
+            Font = new Font("Segoe UI", 9.5f),
+            Text = "Show Star Names"
+        };
+        _showNamesCheckBox.CheckedChanged += (_, _) => _viewport.ShowStarNames = _showNamesCheckBox.Checked;
+
+        _properNamesOnlyCheckBox = new CheckBox
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            Checked = false,
+            Padding = new Padding(10, 4, 10, 0),
+            ForeColor = Color.WhiteSmoke,
+            Font = new Font("Segoe UI", 9.5f),
+            Text = "Proper Names Only (Filter Unnamed)"
+        };
+        _properNamesOnlyCheckBox.CheckedChanged += (_, _) =>
+        {
+            _viewport.ProperNamesOnly = _properNamesOnlyCheckBox.Checked;
+            UpdateStatusLabel();
+        };
+
+        _topBar.Controls.Add(_statusLabel);
+        _topBar.Controls.Add(_properNamesOnlyCheckBox);
+        _topBar.Controls.Add(_showNamesCheckBox);
 
         _viewport = new StarViewportPanel
         {
@@ -41,6 +82,24 @@ public class MainForm : Form
         };
 
         Controls.Add(_viewport);
-        Controls.Add(_statusLabel);
+        Controls.Add(_topBar);
+
+        UpdateStatusLabel();
+    }
+
+    private void UpdateStatusLabel()
+    {
+        if (_properNamesOnlyCheckBox.Checked)
+        {
+            _statusLabel.Text =
+                $"Filter active: {_starCollection.ProperNamedCount:N0} proper-named stars shown " +
+                $"({_starCollection.Count - _starCollection.ProperNamedCount:N0} unnamed stars hidden).";
+        }
+        else
+        {
+            _statusLabel.Text =
+                $"Showing all {_starCollection.Count:N0} stars from HYG v4.1 " +
+                $"({_starCollection.ProperNamedCount:N0} proper-named, {_starCollection.Count - _starCollection.ProperNamedCount:N0} catalogue-named).";
+        }
     }
 }

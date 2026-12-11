@@ -566,3 +566,54 @@ protected override void OnPaint(PaintEventArgs e)
 4. **WinForms Dock Z-Order Bug Avoided:** In `MainForm.cs`, `Controls.Add(_viewport)` (`DockStyle.Fill`) is added *before* `Controls.Add(_statusLabel)` (`DockStyle.Top`). Reversing that order causes `_statusLabel` to overlap the top 36 pixels of the viewport.
 5. **`.NET 10` WinForms Analyzer Error (`WFO1000`) Caught & Fixed:** The first build failed with `error WFO1000: Property 'StarCollection' does not configure the code serialization for its property content`. In .NET 9/10 WinForms, custom `Control` properties that hold runtime domain data must be decorated with `[Browsable(false)]` and `[DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]` so the WinForms designer does not attempt to serialize them.
 6. **Verification:** Re-ran `dotnet build --no-restore StarChart3D.sln`, which succeeded with 0 warnings and 0 errors.
+
+---
+
+### Commit 2 — Star Name Labels & Proper-Name Filtering
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature2-visualising-star-chart`
+
+#### Prompt 7 — Render Star Names and Filter Stars Without Proper Names
+> Add 3D-projected star name labels (`StarViewportPanel.cs`) with overlap avoidance so labels remain legible, and add UI toggles in `MainForm.cs` to toggle star name labels and filter out stars that do not have an explicit proper name.
+
+#### Generated Code (`StarViewportPanel.cs` label & filter additions, `MainForm.cs`)
+```csharp
+// Added to StarViewportPanel.cs
+[Browsable(false)]
+[DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+public bool ProperNamesOnly
+{
+    get => _properNamesOnly;
+    set { if (_properNamesOnly == value) return; _properNamesOnly = value; Invalidate(); }
+}
+
+[Browsable(false)]
+[DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+public bool ShowStarNames
+{
+    get => _showStarNames;
+    set { if (_showStarNames == value) return; _showStarNames = value; Invalidate(); }
+}
+
+private void DrawStarLabels(Graphics g)
+{
+    _placedLabelBounds.Clear();
+
+    List<ProjectedStar> labelCandidates = _projectedBuffer
+        .Where(p => p.Screen.X >= 8f && p.Screen.X <= Width - 80f && p.Screen.Y >= 8f && p.Screen.Y <= Height - 40f)
+        .OrderByDescending(p => p.Star.Id == 0 ? 10_000f : 0f)
+        .ThenByDescending(p => p.Star.HasProperName ? 1_000f : 0f)
+        .ThenBy(p => p.Depth + (float)p.Star.AbsoluteMagnitude * 2.5f)
+        .Take(MaxLabelsPerFrame * 4)
+        .ToList();
+
+    // ... measures string bounds and checks OverlapsExistingLabel(rect) before drawing
+}
+```
+
+#### Engineering Critique & Decisions
+1. **Preventing Unreadable Label Overlap:** Drawing text for all ~10,000 projected stars produces an illegible white blur. Limiting labels to `MaxLabelsPerFrame` (85) prioritized by Sol → proper-named stars → closest/brightest stars and rejecting bounding-box collisions keeps the chart readable at interactive frame rates.
+2. **Visual Distinction Between Proper & Catalogue Names:** Proper-named stars render in brighter white-blue (`Alpha = 225`), Sol renders in bold warm gold, and catalogue-named stars render in softer steel-blue (`Alpha = 165`) so real historical names stand out immediately when all 10,306 stars are visible.
+3. **Why `ProperNamesOnly` Filters at `StarCollection.GetStars(_properNamesOnly)`:** Filtering before 3D projection avoids wasting matrix/dot-product math and sorting on 9,845 hidden stars when the filter is enabled.
+4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
