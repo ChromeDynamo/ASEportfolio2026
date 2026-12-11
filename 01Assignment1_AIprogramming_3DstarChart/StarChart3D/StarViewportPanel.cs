@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Numerics;
 using Timer = System.Windows.Forms.Timer;
@@ -6,24 +7,34 @@ using Timer = System.Windows.Forms.Timer;
 namespace StarChart3D;
 
 /// <summary>
-/// Double-buffered 3D viewport control that projects and renders stars from a <see cref="StarCollection"/>
-/// using a <see cref="Camera3D"/> perspective camera, supporting mouse and keyboard zoom, pan, and scan controls.
+/// Double-buffered 3D viewport control that projects and renders stars from a <see cref="StarCollection"/>,
+/// supports mouse/keyboard navigation, and drives smooth 3D flight animations.
 /// </summary>
 public sealed class StarViewportPanel : Panel
 {
     private const int MaxLabelsPerFrame = 85;
 
     private StarCollection? _starCollection;
+    private Star? _currentStar;
     private bool _properNamesOnly;
     private bool _showStarNames = true;
     private readonly List<ProjectedStar> _projectedBuffer = new(4096);
     private readonly List<RectangleF> _placedLabelBounds = new(MaxLabelsPerFrame);
 
+    private readonly StarFlightAnimator _animator = new();
     private readonly HashSet<Keys> _pressedKeys = [];
-    private readonly Timer _inputTimer;
+    private readonly Timer _frameTimer;
+    private readonly Stopwatch _frameClock = Stopwatch.StartNew();
+    private double _lastFrameTimeSeconds;
+
     private Point _lastMousePosition;
     private bool _isRotating;
     private bool _isPanning;
+
+    /// <summary>
+    /// Occurs when a flight animation completes and arrives at a destination star.
+    /// </summary>
+    public event EventHandler<Star>? FlightArrived;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="StarViewportPanel"/> class.
@@ -41,8 +52,9 @@ public sealed class StarViewportPanel : Panel
         TabStop = true;
         BackColor = Color.FromArgb(6, 8, 16);
 
-        _inputTimer = new Timer { Interval = 16 };
-        _inputTimer.Tick += OnInputTimerTick;
+        _lastFrameTimeSeconds = _frameClock.Elapsed.TotalSeconds;
+        _frameTimer = new Timer { Interval = 16 };
+        _frameTimer.Tick += OnFrameTimerTick;
     }
 
     /// <summary>
@@ -61,6 +73,21 @@ public sealed class StarViewportPanel : Panel
         set
         {
             _starCollection = value;
+            Invalidate();
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the currently focused/occupied star highlighted in the 3D chart.
+    /// </summary>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Star? CurrentStar
+    {
+        get => _currentStar;
+        set
+        {
+            _currentStar = value;
             Invalidate();
         }
     }
@@ -104,11 +131,30 @@ public sealed class StarViewportPanel : Panel
     }
 
     /// <summary>
+    /// Plays the introductory 3D approach animation toward the specified initial star system.
+    /// </summary>
+    /// <param name="initialStar">Initial star system (typically Sol).</param>
+    public void PlayIntroAnimation(Star initialStar)
+    {
+        ArgumentNullException.ThrowIfNull(initialStar);
+        _currentStar = initialStar;
+        _animator.StartIntroApproach(initialStar, Camera);
+        EnsureFrameTimerRunning();
+        Invalidate();
+    }
+
+    /// <summary>
     /// Resets the camera back to its default Sol-centered view.
     /// </summary>
     public void ResetCamera()
     {
+        _animator.Cancel();
         Camera.Reset();
+        if (_currentStar is not null)
+        {
+            Camera.Target = _currentStar.PositionLightYears;
+        }
+        UpdateTimerActivity();
         Invalidate();
     }
 
@@ -131,11 +177,7 @@ public sealed class StarViewportPanel : Panel
         }
 
         _pressedKeys.Add(keyCode);
-        if (!_inputTimer.Enabled)
-        {
-            _inputTimer.Start();
-        }
-
+        EnsureFrameTimerRunning();
         return true;
     }
 
@@ -146,10 +188,7 @@ public sealed class StarViewportPanel : Panel
     public void HandleCameraKeyUp(Keys keyCode)
     {
         _pressedKeys.Remove(keyCode);
-        if (_pressedKeys.Count == 0 && _inputTimer.Enabled)
-        {
-            _inputTimer.Stop();
-        }
+        UpdateTimerActivity();
     }
 
     /// <inheritdoc />
@@ -169,6 +208,7 @@ public sealed class StarViewportPanel : Panel
         bool shiftHeld = (ModifierKeys & Keys.Shift) == Keys.Shift;
         if (e.Button == MouseButtons.Right || e.Button == MouseButtons.Middle || (e.Button == MouseButtons.Left && shiftHeld))
         {
+            _animator.Cancel();
             _isPanning = true;
             Cursor = Cursors.SizeAll;
         }
@@ -254,7 +294,7 @@ public sealed class StarViewportPanel : Panel
     {
         base.OnLostFocus(e);
         _pressedKeys.Clear();
-        _inputTimer.Stop();
+        UpdateTimerActivity();
     }
 
     /// <inheritdoc />
@@ -304,6 +344,8 @@ public sealed class StarViewportPanel : Panel
                 r * 2f);
         }
 
+        DrawCurrentStarReticle(g);
+
         if (_showStarNames)
         {
             DrawStarLabels(g);
@@ -319,21 +361,64 @@ public sealed class StarViewportPanel : Panel
     {
         if (disposing)
         {
-            _inputTimer.Stop();
-            _inputTimer.Tick -= OnInputTimerTick;
-            _inputTimer.Dispose();
+            _frameTimer.Stop();
+            _frameTimer.Tick -= OnFrameTimerTick;
+            _frameTimer.Dispose();
         }
         base.Dispose(disposing);
     }
 
-    private void OnInputTimerTick(object? sender, EventArgs e)
+    private void EnsureFrameTimerRunning()
     {
-        if (_pressedKeys.Count == 0)
+        if (!_frameTimer.Enabled)
         {
-            _inputTimer.Stop();
-            return;
+            _lastFrameTimeSeconds = _frameClock.Elapsed.TotalSeconds;
+            _frameTimer.Start();
+        }
+    }
+
+    private void UpdateTimerActivity()
+    {
+        if (!_animator.IsAnimating && _pressedKeys.Count == 0 && _frameTimer.Enabled)
+        {
+            _frameTimer.Stop();
+        }
+    }
+
+    private void OnFrameTimerTick(object? sender, EventArgs e)
+    {
+        double now = _frameClock.Elapsed.TotalSeconds;
+        float deltaSeconds = (float)Math.Clamp(now - _lastFrameTimeSeconds, 0.001, 0.1);
+        _lastFrameTimeSeconds = now;
+
+        bool changed = false;
+
+        if (_animator.IsAnimating)
+        {
+            bool arrived = _animator.Update(deltaSeconds, Camera);
+            changed = true;
+            if (arrived && _animator.DestinationStar is { } dest)
+            {
+                _currentStar = dest;
+                FlightArrived?.Invoke(this, dest);
+            }
         }
 
+        if (_pressedKeys.Count > 0)
+        {
+            changed |= ApplyKeyboardMovement();
+        }
+
+        UpdateTimerActivity();
+
+        if (changed)
+        {
+            Invalidate();
+        }
+    }
+
+    private bool ApplyKeyboardMovement()
+    {
         const float rotateStep = 0.032f;
         float panStep = MathF.Max(0.12f, Camera.Distance * 0.022f);
         bool changed = false;
@@ -342,6 +427,14 @@ public sealed class StarViewportPanel : Panel
         if (_pressedKeys.Contains(Keys.Right)) { Camera.Rotate(rotateStep, 0f); changed = true; }
         if (_pressedKeys.Contains(Keys.Up))    { Camera.Rotate(0f, rotateStep); changed = true; }
         if (_pressedKeys.Contains(Keys.Down))  { Camera.Rotate(0f, -rotateStep); changed = true; }
+
+        bool panKey = _pressedKeys.Contains(Keys.A) || _pressedKeys.Contains(Keys.D) ||
+                      _pressedKeys.Contains(Keys.W) || _pressedKeys.Contains(Keys.S) ||
+                      _pressedKeys.Contains(Keys.Q) || _pressedKeys.Contains(Keys.E);
+        if (panKey)
+        {
+            _animator.Cancel();
+        }
 
         if (_pressedKeys.Contains(Keys.A)) { Camera.Pan(-panStep, 0f); changed = true; }
         if (_pressedKeys.Contains(Keys.D)) { Camera.Pan(panStep, 0f); changed = true; }
@@ -362,10 +455,7 @@ public sealed class StarViewportPanel : Panel
             changed = true;
         }
 
-        if (changed)
-        {
-            Invalidate();
-        }
+        return changed;
     }
 
     private static bool IsCameraControlKey(Keys key) => key is
@@ -423,10 +513,10 @@ public sealed class StarViewportPanel : Panel
     {
         _placedLabelBounds.Clear();
 
-        // Prioritize Sol, proper-named stars, then nearest/brightest stars to prevent text clutter.
         List<ProjectedStar> labelCandidates = _projectedBuffer
             .Where(p => p.Screen.X >= 8f && p.Screen.X <= Width - 80f && p.Screen.Y >= 8f && p.Screen.Y <= Height - 40f)
-            .OrderByDescending(p => p.Star.Id == 0 ? 10_000f : 0f)
+            .OrderByDescending(p => ReferenceEquals(p.Star, _currentStar) ? 20_000f : 0f)
+            .ThenByDescending(p => p.Star.Id == 0 ? 10_000f : 0f)
             .ThenByDescending(p => p.Star.HasProperName ? 1_000f : 0f)
             .ThenBy(p => p.Depth + (float)p.Star.AbsoluteMagnitude * 2.5f)
             .Take(MaxLabelsPerFrame * 4)
@@ -436,7 +526,7 @@ public sealed class StarViewportPanel : Panel
         using var solFont = new Font("Segoe UI", 8.75f, FontStyle.Bold);
         using var properBrush = new SolidBrush(Color.FromArgb(225, 225, 240, 255));
         using var catalogueBrush = new SolidBrush(Color.FromArgb(165, 165, 195, 225));
-        using var solBrush = new SolidBrush(Color.FromArgb(255, 255, 230, 140));
+        using var highlightBrush = new SolidBrush(Color.FromArgb(255, 255, 230, 140));
 
         int drawn = 0;
         foreach (ProjectedStar item in labelCandidates)
@@ -446,7 +536,8 @@ public sealed class StarViewportPanel : Panel
                 break;
             }
 
-            Font font = item.Star.Id == 0 ? solFont : labelFont;
+            bool isFocus = ReferenceEquals(item.Star, _currentStar) || item.Star.Id == 0;
+            Font font = isFocus ? solFont : labelFont;
             string text = item.Star.DisplayName;
             SizeF size = g.MeasureString(text, font);
 
@@ -459,14 +550,26 @@ public sealed class StarViewportPanel : Panel
                 continue;
             }
 
-            Brush brush = item.Star.Id == 0
-                ? solBrush
+            Brush brush = isFocus
+                ? highlightBrush
                 : (item.Star.HasProperName ? properBrush : catalogueBrush);
 
             g.DrawString(text, font, brush, lx, ly);
             _placedLabelBounds.Add(rect);
             drawn++;
         }
+    }
+
+    private void DrawCurrentStarReticle(Graphics g)
+    {
+        if (_currentStar is null ||
+            !Camera.TryProject(_currentStar.PositionLightYears, Width, Height, out PointF p, out _))
+        {
+            return;
+        }
+
+        using var pen = new Pen(Color.FromArgb(200, 110, 220, 255), 1.4f);
+        g.DrawEllipse(pen, p.X - 11f, p.Y - 11f, 22f, 22f);
     }
 
     private bool OverlapsExistingLabel(RectangleF candidate)
@@ -573,9 +676,12 @@ public sealed class StarViewportPanel : Panel
         using var brush = new SolidBrush(Color.FromArgb(200, 170, 200, 240));
         string filterMode = _properNamesOnly ? "Proper Names Only" : "All Stars";
         int totalInMode = _properNamesOnly ? _starCollection?.ProperNamedCount ?? 0 : _starCollection?.Count ?? 0;
+        string flightState = _animator.IsAnimating && _animator.DestinationStar is not null
+            ? $"   |   Approaching {_animator.DestinationStar.DisplayName} ({_animator.Progress * 100f:F0}%)"
+            : string.Empty;
         string hud =
             $"Visible: {visibleCount:N0} / {totalInMode:N0} ({filterMode})   |   " +
-            $"Cam Dist: {Camera.Distance:F1} ly   |   Target: ({Camera.Target.X:F1}, {Camera.Target.Y:F1}, {Camera.Target.Z:F1}) ly";
+            $"Cam Dist: {Camera.Distance:F1} ly   |   System: {_currentStar?.DisplayName ?? "Free"}{flightState}";
         g.DrawString(hud, font, brush, 14f, Height - 28f);
     }
 

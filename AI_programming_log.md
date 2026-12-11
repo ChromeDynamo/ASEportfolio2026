@@ -774,4 +774,92 @@ private void OnInputTimerTick(object? sender, EventArgs e)
 
 #### Review Question 8 — *Why does `MainForm.Controls.Add` add `_viewport` (`DockStyle.Fill`) before `_topBar` (`DockStyle.Top`)?*
 - **Explanation:** WinForms processes docked controls in reverse z-order (from the back of `Controls` toward index 0). Adding `_viewport` (`DockStyle.Fill`) first and `_topBar` (`DockStyle.Top`) second ensures WinForms reserves the top 42 pixels for `_topBar` first and fills the remaining client rectangle with `_viewport`, rather than letting `_topBar` overlap the top of the 3D viewport.
+
+---
+
+## Feature 3 — 3D Movement (`feature3-3d_movement`)
+
+### Commit 1 — Initial Star System 3D Fly-In Animation (`StarFlightAnimator.cs`)
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature3-3d_movement`
+
+#### Prompt 11 — Implement Smooth 3D Animation Towards the Initial Star System
+> Create `StarFlightAnimator.cs` to animate the 3D camera smoothly toward the initial star system (`Sol`) on startup and dataset switch using cubic ease-in-out interpolation and frame-rate-independent delta timing, plus a Replay Intro button and active system reticle in `StarViewportPanel.cs`.
+
+#### Generated Code (`StarFlightAnimator.cs` & `Camera3D.SetPose`)
+```csharp
+// StarFlightAnimator.cs
+public sealed class StarFlightAnimator
+{
+    private Vector3 _startTarget;
+    private Vector3 _endTarget;
+    private float _startDistance;
+    private float _endDistance;
+    private float _startYaw;
+    private float _endYaw;
+    private float _startPitch;
+    private float _endPitch;
+    private bool _interpolateAngles;
+    private float _durationSeconds;
+    private float _elapsedSeconds;
+
+    public bool IsAnimating { get; private set; }
+    public float Progress => _durationSeconds > 0f ? Math.Clamp(_elapsedSeconds / _durationSeconds, 0f, 1f) : 1f;
+    public Star? DestinationStar { get; private set; }
+    public Vector3 CurrentVelocityLightYearsPerSec { get; private set; }
+
+    public void StartIntroApproach(Star initialStar, Camera3D camera, float durationSeconds = 3.2f)
+    {
+        DestinationStar = initialStar;
+        _startTarget = initialStar.PositionLightYears + new Vector3(-45f, -35f, 18f);
+        _endTarget = initialStar.PositionLightYears;
+        _startDistance = 240f;
+        _endDistance = 18f;
+        _startYaw = -0.35f;
+        _endYaw = 0.6f;
+        _startPitch = 0.65f;
+        _endPitch = 0.32f;
+        _interpolateAngles = true;
+        _durationSeconds = Math.Max(0.4f, durationSeconds);
+        _elapsedSeconds = 0f;
+        IsAnimating = true;
+        camera.SetPose(_startTarget, _startYaw, _startPitch, _startDistance);
+    }
+
+    public bool Update(float deltaSeconds, Camera3D camera)
+    {
+        if (!IsAnimating || deltaSeconds <= 0f) return false;
+
+        Vector3 previousEye = camera.EyePosition;
+        _elapsedSeconds = Math.Min(_elapsedSeconds + deltaSeconds, _durationSeconds);
+        float eased = EaseInOutCubic(Progress);
+
+        Vector3 target = Vector3.Lerp(_startTarget, _endTarget, eased);
+        float distance = float.Lerp(_startDistance, _endDistance, eased);
+        float yaw = _interpolateAngles ? float.Lerp(_startYaw, _endYaw, eased) : camera.Yaw;
+        float pitch = _interpolateAngles ? float.Lerp(_startPitch, _endPitch, eased) : camera.Pitch;
+
+        camera.SetPose(target, yaw, pitch, distance);
+        CurrentVelocityLightYearsPerSec = (camera.EyePosition - previousEye) / Math.Max(deltaSeconds, 0.001f);
+
+        if (_elapsedSeconds >= _durationSeconds)
+        {
+            IsAnimating = false;
+            CurrentVelocityLightYearsPerSec = Vector3.Zero;
+            return true;
+        }
+        return false;
+    }
+
+    private static float EaseInOutCubic(float t) =>
+        t < 0.5f ? 4f * t * t * t : 1f - MathF.Pow(-2f * t + 2f, 3f) * 0.5f;
+}
+```
+
+#### Engineering Critique & Decisions
+1. **Frame-Rate-Independent `Stopwatch` Delta vs. Fixed `16 ms` Assumption:** WinForms `Timer` ticks are not guaranteed to fire every 16 ms when painting 10,306 stars. Measuring real elapsed time with `Stopwatch` (clamped to `[0.001, 0.1]` s) keeps animation duration consistent across varying CPU loads and prevents huge jumps if the window is dragged or paused.
+2. **Unified Frame Timer & Power Efficiency:** Replaced the input-only timer with a single `_frameTimer` in `StarViewportPanel.cs` that automatically stops via `UpdateTimerActivity()` whenever no animation is running and no keys are held, avoiding idle CPU usage.
+3. **Cubic Easing vs. Linear Interpolation:** Linear `Lerp` starts and stops with jarring velocity discontinuities; `EaseInOutCubic` smoothly accelerates away from deep space and decelerates cleanly into orbit around `Sol`.
+4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
 3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.

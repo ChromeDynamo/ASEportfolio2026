@@ -12,6 +12,7 @@ public class MainForm : Form
     private readonly ComboBox _datasetComboBox;
     private readonly CheckBox _properNamesOnlyCheckBox;
     private readonly CheckBox _showNamesCheckBox;
+    private readonly Button _replayIntroButton;
     private readonly Button _resetViewButton;
     private readonly StarViewportPanel _viewport;
     private string _activeDatasetName = "hyg_stars.csv";
@@ -57,7 +58,7 @@ public class MainForm : Form
         _resetViewButton = new Button
         {
             Dock = DockStyle.Right,
-            Width = 110,
+            Width = 104,
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.FromArgb(34, 42, 62),
             ForeColor = Color.WhiteSmoke,
@@ -68,6 +69,27 @@ public class MainForm : Form
         _resetViewButton.Click += (_, _) =>
         {
             _viewport.ResetCamera();
+            _viewport.Focus();
+        };
+
+        _replayIntroButton = new Button
+        {
+            Dock = DockStyle.Right,
+            Width = 96,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(34, 42, 62),
+            ForeColor = Color.WhiteSmoke,
+            Font = new Font("Segoe UI", 9f),
+            Text = "Replay Intro"
+        };
+        _replayIntroButton.FlatAppearance.BorderColor = Color.FromArgb(70, 90, 130);
+        _replayIntroButton.Click += (_, _) =>
+        {
+            Star? initial = GetInitialStar();
+            if (initial is not null)
+            {
+                _viewport.PlayIntroAnimation(initial);
+            }
             _viewport.Focus();
         };
 
@@ -132,11 +154,25 @@ public class MainForm : Form
         _topBar.Controls.Add(_datasetComboBox);
         _topBar.Controls.Add(_properNamesOnlyCheckBox);
         _topBar.Controls.Add(_showNamesCheckBox);
+        _topBar.Controls.Add(_replayIntroButton);
         _topBar.Controls.Add(_resetViewButton);
 
         Controls.Add(_viewport);
         Controls.Add(_topBar);
+
+        Shown += (_, _) =>
+        {
+            Star? initial = GetInitialStar();
+            if (initial is not null)
+            {
+                _viewport.PlayIntroAnimation(initial);
+            }
+            _viewport.Focus();
+        };
     }
+
+    private Star? GetInitialStar() =>
+        _starCollection.FindById(0) ?? _starCollection.Stars.FirstOrDefault();
 
     /// <inheritdoc />
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -212,7 +248,15 @@ public class MainForm : Form
     {
         _starCollection.LoadFromCsv(option.FullPath);
         _activeDatasetName = option.Name;
-        _viewport.Invalidate();
+        Star? initial = GetInitialStar();
+        if (initial is not null)
+        {
+            _viewport.PlayIntroAnimation(initial);
+        }
+        else
+        {
+            _viewport.Invalidate();
+        }
         UpdateStatusLabel();
     }
 

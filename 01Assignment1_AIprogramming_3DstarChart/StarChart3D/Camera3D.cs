@@ -117,6 +117,21 @@ public sealed class Camera3D
     }
 
     /// <summary>
+    /// Sets the camera target, orientation, and distance while enforcing safe pitch and distance bounds.
+    /// </summary>
+    /// <param name="target">Focal target position in light-years.</param>
+    /// <param name="yaw">Horizontal yaw angle in radians.</param>
+    /// <param name="pitch">Vertical pitch angle in radians (clamped within ±85°).</param>
+    /// <param name="distance">Orbit distance in light-years.</param>
+    public void SetPose(Vector3 target, float yaw, float pitch, float distance)
+    {
+        Target = target;
+        Yaw = yaw;
+        Pitch = Math.Clamp(pitch, -MaxPitchRadians, MaxPitchRadians);
+        Distance = Math.Clamp(distance, MinDistanceLightYears, MaxDistanceLightYears);
+    }
+
+    /// <summary>
     /// Projects a 3D world position (in light-years) onto 2D viewport screen coordinates.
     /// </summary>
     /// <param name="worldPosition">3D position in light-years.</param>
