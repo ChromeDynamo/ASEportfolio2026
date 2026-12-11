@@ -8,10 +8,13 @@ public class MainForm : Form
     private readonly StarCollection _starCollection;
     private readonly Panel _topBar;
     private readonly Label _statusLabel;
+    private readonly Label _datasetLabel;
+    private readonly ComboBox _datasetComboBox;
     private readonly CheckBox _properNamesOnlyCheckBox;
     private readonly CheckBox _showNamesCheckBox;
     private readonly Button _resetViewButton;
     private readonly StarViewportPanel _viewport;
+    private string _activeDatasetName = "hyg_stars.csv";
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MainForm"/> class and loads the star catalogue.
@@ -26,7 +29,7 @@ public class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         KeyPreview = true;
 
-        _starCollection = StarCollection.LoadDefault();
+        _starCollection = new StarCollection();
 
         _viewport = new StarViewportPanel
         {
@@ -89,10 +92,10 @@ public class MainForm : Form
             Dock = DockStyle.Right,
             AutoSize = true,
             Checked = false,
-            Padding = new Padding(10, 4, 10, 0),
+            Padding = new Padding(8, 4, 8, 0),
             ForeColor = Color.WhiteSmoke,
             Font = new Font("Segoe UI", 9.5f),
-            Text = "Proper Names Only (Filter Unnamed)"
+            Text = "Proper Names Only"
         };
         _properNamesOnlyCheckBox.CheckedChanged += (_, _) =>
         {
@@ -101,26 +104,52 @@ public class MainForm : Form
             _viewport.Focus();
         };
 
+        _datasetComboBox = new ComboBox
+        {
+            Dock = DockStyle.Right,
+            Width = 140,
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            BackColor = Color.FromArgb(28, 34, 50),
+            ForeColor = Color.WhiteSmoke,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 9f)
+        };
+
+        _datasetLabel = new Label
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            Padding = new Padding(10, 5, 4, 0),
+            ForeColor = Color.LightSteelBlue,
+            Font = new Font("Segoe UI", 9.5f),
+            Text = "Dataset:"
+        };
+
+        PopulateDatasetSelector();
+
         _topBar.Controls.Add(_statusLabel);
+        _topBar.Controls.Add(_datasetLabel);
+        _topBar.Controls.Add(_datasetComboBox);
         _topBar.Controls.Add(_properNamesOnlyCheckBox);
         _topBar.Controls.Add(_showNamesCheckBox);
         _topBar.Controls.Add(_resetViewButton);
 
         Controls.Add(_viewport);
         Controls.Add(_topBar);
-
-        UpdateStatusLabel();
     }
 
     /// <inheritdoc />
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        Keys key = keyData & Keys.KeyCode;
-        if (key is Keys.Left or Keys.Right or Keys.Up or Keys.Down)
+        if (!_datasetComboBox.DroppedDown)
         {
-            if (_viewport.HandleCameraKeyDown(key))
+            Keys key = keyData & Keys.KeyCode;
+            if (key is Keys.Left or Keys.Right or Keys.Up or Keys.Down)
             {
-                return true;
+                if (_viewport.HandleCameraKeyDown(key))
+                {
+                    return true;
+                }
             }
         }
         return base.ProcessCmdKey(ref msg, keyData);
@@ -145,19 +174,70 @@ public class MainForm : Form
         base.OnKeyUp(e);
     }
 
+    private void PopulateDatasetSelector()
+    {
+        IReadOnlyList<string> paths = StarCollection.GetAvailableDatasetPaths();
+        foreach (string path in paths)
+        {
+            _datasetComboBox.Items.Add(new DatasetOption(Path.GetFileName(path), path));
+        }
+
+        _datasetComboBox.SelectedIndexChanged += (_, _) =>
+        {
+            if (_datasetComboBox.SelectedItem is DatasetOption option)
+            {
+                LoadDataset(option);
+                _viewport.Focus();
+            }
+        };
+
+        int defaultIndex = -1;
+        for (int i = 0; i < _datasetComboBox.Items.Count; i++)
+        {
+            if (_datasetComboBox.Items[i] is DatasetOption opt &&
+                opt.Name.Equals("hyg_stars.csv", StringComparison.OrdinalIgnoreCase))
+            {
+                defaultIndex = i;
+                break;
+            }
+        }
+
+        if (_datasetComboBox.Items.Count > 0)
+        {
+            _datasetComboBox.SelectedIndex = defaultIndex >= 0 ? defaultIndex : 0;
+        }
+    }
+
+    private void LoadDataset(DatasetOption option)
+    {
+        _starCollection.LoadFromCsv(option.FullPath);
+        _activeDatasetName = option.Name;
+        _viewport.Invalidate();
+        UpdateStatusLabel();
+    }
+
     private void UpdateStatusLabel()
     {
+        string skippedNote = _starCollection.SkippedRowCount > 0
+            ? $", {_starCollection.SkippedRowCount:N0} sentinel/invalid skipped"
+            : string.Empty;
+
         if (_properNamesOnlyCheckBox.Checked)
         {
             _statusLabel.Text =
-                $"Filter active: {_starCollection.ProperNamedCount:N0} proper-named stars shown " +
-                $"({_starCollection.Count - _starCollection.ProperNamedCount:N0} unnamed stars hidden).";
+                $"[{_activeDatasetName}] Filter active: {_starCollection.ProperNamedCount:N0} proper-named stars shown " +
+                $"({_starCollection.Count - _starCollection.ProperNamedCount:N0} unnamed hidden{skippedNote}).";
         }
         else
         {
             _statusLabel.Text =
-                $"Showing all {_starCollection.Count:N0} stars from HYG v4.1 " +
-                $"({_starCollection.ProperNamedCount:N0} proper-named, {_starCollection.Count - _starCollection.ProperNamedCount:N0} catalogue-named).";
+                $"[{_activeDatasetName}] {_starCollection.Count:N0} stars " +
+                $"({_starCollection.ProperNamedCount:N0} proper, {_starCollection.Count - _starCollection.ProperNamedCount:N0} catalogue{skippedNote}).";
         }
+    }
+
+    private sealed record DatasetOption(string Name, string FullPath)
+    {
+        public override string ToString() => Name;
     }
 }

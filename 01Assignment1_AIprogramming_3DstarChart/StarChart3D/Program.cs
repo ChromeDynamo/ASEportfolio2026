@@ -24,6 +24,13 @@ internal static class Program
 
     private static int VerifyStarData()
     {
+        IReadOnlyList<string> datasets = StarCollection.GetAvailableDatasetPaths();
+        foreach (string path in datasets)
+        {
+            var ds = new StarCollection(path);
+            Console.WriteLine($"Dataset {Path.GetFileName(path)}: {ds.Count} stars (Proper: {ds.ProperNamedCount}, Skipped: {ds.SkippedRowCount})");
+        }
+
         StarCollection collection = StarCollection.LoadDefault();
         Star? sol = collection.FindById(0);
         Star? tauCeti = collection.FindById(8087);
@@ -33,7 +40,7 @@ internal static class Program
             ? collection.GetNearestStars(sol.PositionLightYears, 5, sol)
             : Array.Empty<Star>();
 
-        Console.WriteLine($"Loaded stars: {collection.Count} (Proper-named: {collection.ProperNamedCount}, Skipped: {collection.SkippedRowCount})");
+        Console.WriteLine($"Default loaded stars: {collection.Count} (Proper-named: {collection.ProperNamedCount}, Skipped: {collection.SkippedRowCount})");
         Console.WriteLine($"Sol: {sol}");
         Console.WriteLine($"Tau Ceti (unnamed in HYG proper): {tauCeti}");
         Console.WriteLine($"61 Cyg A: {cyg61A}");
@@ -44,6 +51,6 @@ internal static class Program
             Console.WriteLine($"  - {star}");
         }
 
-        return collection.Count >= 2000 && sol is not null ? 0 : 1;
+        return collection.Count >= 2000 && sol is not null && datasets.Count >= 3 ? 0 : 1;
     }
 }

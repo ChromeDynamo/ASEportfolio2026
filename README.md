@@ -48,7 +48,7 @@ I chose this setup over unguided "vibe programming" or inline-only autocomplete 
   - `Camera3D.cs` — 3D perspective camera (yaw/pitch scan, pan, exponential distance zoom, and world-to-screen projection).
   - `SpectralColorMapper.cs` — Maps MK spectral classes (`O..M`, `D`, `W`, `C/R/N/S`, `sd`/`d` prefixes) and B-V colour indices to display colours.
   - `StarViewportPanel.cs` — Double-buffered 3D star chart viewport with overlap-free labels, spectral legend, and mouse/keyboard navigation.
-  - `Data/hyg_stars.csv` — Curated real subset of the Astronexus HYG v4.1 catalogue (10,306 stars).
+  - `Data/*.csv` — Bundled HYG star datasets (`hyg_stars.csv` with 10,306 stars, `bigstarchart.csv` with 2,000 stars, and `starchart.csv` with 499 rows / 493 valid after filtering unknown-parallax sentinels), switchable at runtime via the toolbar selector.
 
 ---
 

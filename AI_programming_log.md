@@ -724,3 +724,23 @@ private void OnInputTimerTick(object? sender, EventArgs e)
 2. **Stuttery OS Key-Repeat vs. 60 Hz Held-Key Timer:** Driving movement directly from `OnKeyDown` suffers from Windows' initial repeat delay (~500 ms) and cannot smoothly combine simultaneous keys (e.g., panning diagonally with `W+D` while zooming). Maintaining `_pressedKeys` with a 16 ms `Timer` (and clearing on `OnLostFocus`, plus proper timer disposal in `Dispose`) provides smooth motion.
 3. **Exponential vs. Linear Zoom:** Subtracting a fixed `Distance -= 5f` feels sluggish at 500 ly and overshoots below zero near 2 ly. Multiplicative scaling (`Distance * 0.88f` per wheel notch) keeps zoom speed perceptually uniform from 0.5 ly to 2,500 ly.
 4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
+
+---
+
+### Commit 5 — Runtime Dataset Switcher (`bigstarchart.csv`, `hyg_stars.csv`, `starchart.csv`)
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature2-visualising-star-chart`
+
+#### Prompt 10 — Support Switching Between Multiple Local HYG Datasets
+> Two additional CSV datasets (`bigstarchart.csv` and `starchart.csv`) were added to `Data/`. Update the project and UI so all `.csv` datasets in `Data/` copy to output and users can switch freely between them at runtime.
+
+#### Generated Changes (`StarChart3D.csproj`, `StarCollection.cs`, `MainForm.cs`, `Program.cs`)
+- Changed `<Content Include="Data\hyg_stars.csv">` to `<Content Include="Data\*.csv">` in `StarChart3D.csproj`.
+- Added `StarCollection.DefaultDataDirectory` and `StarCollection.GetAvailableDatasetPaths()` to discover all `.csv` files in `Data/`.
+- Added a `Dataset:` `ComboBox` (`DropDownStyle.DropDownList`) in `MainForm.cs` that reloads `_starCollection.LoadFromCsv(...)`, refreshes the 3D viewport, updates the status bar (including skipped sentinel count), and restores focus to `_viewport`.
+
+#### Engineering Critique & Data Findings
+1. **Sentinel Filtering Verified on `starchart.csv`:** Inspecting the newly added files revealed that `starchart.csv` has 499 rows, of which 6 contain the `100000` parsec unknown-parallax sentinel, while `bigstarchart.csv` has 2,000 rows (88 proper-named, 1,912 unnamed) and `hyg_stars.csv` has 10,306 rows (461 proper-named, 9,845 unnamed). Because `StarCollection.TryParseStar` filters `dist >= 99999`, switching to `starchart.csv` cleanly loads 493 valid stars and reports `6 sentinel/invalid skipped` without rendering a distorted 100,000 pc shell.
+2. **Dropdown Keyboard Conflict Guard:** In `MainForm.ProcessCmdKey`, arrow keys are only intercepted for 3D camera scanning when `!_datasetComboBox.DroppedDown`, ensuring normal keyboard navigation inside the dropdown list when open.
+3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.
