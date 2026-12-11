@@ -759,4 +759,19 @@ private void OnInputTimerTick(object? sender, EventArgs e)
 
 #### Review Question 3 — *UI Tweak Request: Switching Freely Between Multiple Datasets (`hyg_stars.csv`, `bigstarchart.csv`, `starchart.csv`)*
 - **Review & Change:** Requested a toolbar control to switch between all three star CSV files in `Data/` without restarting or editing code. Added `StarCollection.GetAvailableDatasetPaths()` and the `Dataset:` `ComboBox` in `MainForm.cs` (Commit 5), with `ProcessCmdKey` updated so dropdown arrow-key navigation is preserved when open and focus returns to `_viewport` after selection.
+
+#### Review Question 4 — *Why does `StarViewportPanel` sort `_projectedBuffer` far-to-near (`b.Depth.CompareTo(a.Depth)`) before drawing?*
+- **Explanation:** WinForms GDI+ draws onto a 2D surface without a hardware Z-buffer (depth buffer). Sorting projected stars descending by `Depth` (`camZ`) implements the **painter's algorithm**: distant faint background stars are drawn first, and closer, brighter stars and their soft halos paint cleanly over them instead of being overwritten by stars behind them.
+
+#### Review Question 5 — *Why did we precompute `eye`, `forward`, `right`, `up`, and `focalLength` in `BuildProjectedStars` instead of calling `Camera.TryProject()` inside the star loop?*
+- **Explanation:** `Camera3D.TryProject()` recalculates `EyePosition`, `Forward`, `Right`, `Up`, `MathF.Cross`, `Vector3.Normalize`, and `MathF.Tan` on every call. Across 10,306 stars per frame, calling `TryProject()` inside the loop would repeat that vector and trigonometry math >10,000 times per repaint. Computing the camera basis once before the loop leaves only three dot products and two divisions per star.
+
+#### Review Question 6 — *Why does `StarCollection` map header column names with `BuildColumnMap` and parse with `ParseCsvLine` instead of `line.Split(',')` and `values[7]`?*
+- **Explanation:** Hardcoding magic column indices like `values[7]` breaks silently if columns are reordered or a slightly different CSV export is loaded, whereas `BuildColumnMap` looks up columns dynamically by header name and validates required columns up front. Similarly, naive `line.Split(',')` breaks whenever a quoted text field contains a comma; `ParseCsvLine` tracks quote state and escaped `""` pairs per RFC-4180.
+
+#### Review Question 7 — *Why does `SpectralColorMapper` strip `sd` and lowercase `d` prefixes before picking the spectral letter?*
+- **Explanation:** Real HYG entries use prefixes such as `sdM4` (Barnard's Star, subdwarf M) and `dM5.5e` (Gl 65A/B, dwarf M), while white dwarfs use uppercase `D` (`DA2`). Taking `spect[0]` naively would misclassify Barnard's Star as `S`-type and `dM5.5e` as a white dwarf. Stripping `sd` and lowercase `d` (when followed by `O/B/A/F/G/K/M`) preserves accurate red-dwarf vs. white-dwarf colouring.
+
+#### Review Question 8 — *Why does `MainForm.Controls.Add` add `_viewport` (`DockStyle.Fill`) before `_topBar` (`DockStyle.Top`)?*
+- **Explanation:** WinForms processes docked controls in reverse z-order (from the back of `Controls` toward index 0). Adding `_viewport` (`DockStyle.Fill`) first and `_topBar` (`DockStyle.Top`) second ensures WinForms reserves the top 42 pixels for `_topBar` first and fills the remaining client rectangle with `_viewport`, rather than letting `_topBar` overlap the top of the 3D viewport.
 3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.
