@@ -26,6 +26,12 @@ public class MainForm : Form
 
         _starCollection = StarCollection.LoadDefault();
 
+        _viewport = new StarViewportPanel
+        {
+            Dock = DockStyle.Fill,
+            StarCollection = _starCollection
+        };
+
         _topBar = new Panel
         {
             Dock = DockStyle.Top,
@@ -74,12 +80,6 @@ public class MainForm : Form
         _topBar.Controls.Add(_statusLabel);
         _topBar.Controls.Add(_properNamesOnlyCheckBox);
         _topBar.Controls.Add(_showNamesCheckBox);
-
-        _viewport = new StarViewportPanel
-        {
-            Dock = DockStyle.Fill,
-            StarCollection = _starCollection
-        };
 
         Controls.Add(_viewport);
         Controls.Add(_topBar);

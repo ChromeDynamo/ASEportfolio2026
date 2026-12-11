@@ -616,4 +616,63 @@ private void DrawStarLabels(Graphics g)
 1. **Preventing Unreadable Label Overlap:** Drawing text for all ~10,000 projected stars produces an illegible white blur. Limiting labels to `MaxLabelsPerFrame` (85) prioritized by Sol → proper-named stars → closest/brightest stars and rejecting bounding-box collisions keeps the chart readable at interactive frame rates.
 2. **Visual Distinction Between Proper & Catalogue Names:** Proper-named stars render in brighter white-blue (`Alpha = 225`), Sol renders in bold warm gold, and catalogue-named stars render in softer steel-blue (`Alpha = 165`) so real historical names stand out immediately when all 10,306 stars are visible.
 3. **Why `ProperNamesOnly` Filters at `StarCollection.GetStars(_properNamesOnly)`:** Filtering before 3D projection avoids wasting matrix/dot-product math and sorting on 9,845 hidden stars when the filter is enabled.
+4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 errors (2 `CS8602` nullable warnings in `MainForm.cs`, resolved in Commit 3).
+
+---
+
+### Commit 3 — Spectral Class Colouring & Legend (`SpectralColorMapper.cs`)
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature2-visualising-star-chart`
+
+#### Prompt 8 — Render Stars in Spectral Class Colour and Fix `CS8602` Warnings
+> Create `SpectralColorMapper.cs` to map HYG spectral classes (including `sd`/`d` prefixes, white dwarfs `D`, and B-V `ColorIndex` fallbacks) to star colours, render a spectral legend overlay in `StarViewportPanel.cs`, and resolve the `CS8602` nullable warnings in `MainForm.cs`.
+
+#### Generated Code (`SpectralColorMapper.cs`)
+```csharp
+public static class SpectralColorMapper
+{
+    public static char ExtractPrimaryClass(string? spectralClass)
+    {
+        if (string.IsNullOrWhiteSpace(spectralClass)) return '?';
+        string s = spectralClass.Trim();
+
+        if (s.StartsWith("sd", StringComparison.OrdinalIgnoreCase) && s.Length > 2)
+            s = s[2..];
+        else if (s[0] == 'd' && s.Length > 1 && "OBAFGKM".Contains(char.ToUpperInvariant(s[1])))
+            s = s[1..];
+
+        foreach (char ch in s)
+        {
+            char upper = char.ToUpperInvariant(ch);
+            if ("OBAFGKMDWCRNS".Contains(upper)) return upper;
+        }
+        return '?';
+    }
+
+    public static Color GetBaseColor(Star star)
+    {
+        ArgumentNullException.ThrowIfNull(star);
+        return ExtractPrimaryClass(star.SpectralClass) switch
+        {
+            'O' => Color.FromArgb(145, 175, 255),
+            'B' => Color.FromArgb(175, 200, 255),
+            'A' => Color.FromArgb(215, 228, 255),
+            'F' => Color.FromArgb(248, 246, 230),
+            'G' => Color.FromArgb(255, 240, 170),
+            'K' => Color.FromArgb(255, 198, 125),
+            'M' => Color.FromArgb(255, 140, 95),
+            'D' => Color.FromArgb(195, 242, 255),
+            'W' => Color.FromArgb(135, 205, 255),
+            'C' or 'R' or 'N' or 'S' => Color.FromArgb(255, 115, 85),
+            _ => FromColorIndex(star.ColorIndex)
+        };
+    }
+}
+```
+
+#### Engineering Critique & Bugs Fixed
+1. **Naive `spect[0]` Misclassification Bug:** Simply reading `SpectralClass[0]` breaks on real HYG entries like `sdM4` (Barnard's Star) and `dM5.5e` (Gl 65A/B), and conflates lowercase `d` (dwarf prefix) with uppercase `D` (white dwarfs such as `DA2`). Stripping `sd` and lowercase `d` prefixes before scanning fixes this cleanly.
+2. **B-V Color Index Fallback:** Stars lacking a spectral classification string fall back to `Star.ColorIndex` (`ci`) instead of losing colour differentiation.
+3. **Fixing `CS8602` Nullable Compiler Warnings:** Commit 2 produced two `CS8602` warnings in `MainForm.cs` because `_viewport` was assigned *after* checkbox `CheckedChanged` lambdas referenced `_viewport`. Moving `_viewport` initialization ahead of `_topBar` event wiring eliminates the nullable warnings cleanly.
 4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.

@@ -120,6 +120,7 @@ public sealed class StarViewportPanel : Panel
             if (r >= 2.2f)
             {
                 float haloRadius = r * 2.1f;
+                haloBrush.Color = Color.FromArgb(Math.Min(75, item.Color.A / 3), item.Color.R, item.Color.G, item.Color.B);
                 g.FillEllipse(
                     haloBrush,
                     item.Screen.X - haloRadius,
@@ -142,6 +143,7 @@ public sealed class StarViewportPanel : Panel
             DrawStarLabels(g);
         }
 
+        DrawSpectralLegend(g);
         DrawHudOverlay(g, _projectedBuffer.Count);
     }
 
@@ -184,7 +186,7 @@ public sealed class StarViewportPanel : Panel
             }
 
             float radius = ComputeStarRadius(star, camZ);
-            Color color = ComputeDistanceBrightness(camZ, star.AbsoluteMagnitude);
+            Color color = ComputeSpectralDisplayColor(star, camZ);
 
             _projectedBuffer.Add(new ProjectedStar(star, new PointF(sx, sy), camZ, radius, color));
         }
@@ -259,10 +261,40 @@ public sealed class StarViewportPanel : Panel
         return Math.Clamp(intrinsic * perspective, 1.0f, 6.5f);
     }
 
-    private static Color ComputeDistanceBrightness(float camZ, double absMag)
+    private static Color ComputeSpectralDisplayColor(Star star, float camZ)
     {
-        int alpha = (int)Math.Clamp(255f - camZ * 0.28f - (float)absMag * 6f, 110f, 255f);
-        return Color.FromArgb(alpha, 235, 242, 255);
+        Color baseColor = SpectralColorMapper.GetBaseColor(star);
+        int alpha = (int)Math.Clamp(255f - camZ * 0.25f - (float)star.AbsoluteMagnitude * 5f, 125f, 255f);
+        return Color.FromArgb(alpha, baseColor.R, baseColor.G, baseColor.B);
+    }
+
+    private void DrawSpectralLegend(Graphics g)
+    {
+        const float boxX = 12f;
+        const float boxY = 12f;
+        const float rowHeight = 18f;
+        float boxWidth = 178f;
+        float boxHeight = 26f + SpectralColorMapper.LegendEntries.Count * rowHeight;
+
+        using var bgBrush = new SolidBrush(Color.FromArgb(150, 12, 16, 28));
+        using var borderPen = new Pen(Color.FromArgb(90, 100, 130, 180));
+        using var titleFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+        using var itemFont = new Font("Segoe UI", 8.25f, FontStyle.Regular);
+        using var textBrush = new SolidBrush(Color.FromArgb(220, 220, 235, 250));
+        using var swatchBrush = new SolidBrush(Color.White);
+
+        g.FillRectangle(bgBrush, boxX, boxY, boxWidth, boxHeight);
+        g.DrawRectangle(borderPen, boxX, boxY, boxWidth, boxHeight);
+        g.DrawString("Spectral Classes", titleFont, textBrush, boxX + 8f, boxY + 6f);
+
+        float y = boxY + 25f;
+        foreach ((_, string label, Color color) in SpectralColorMapper.LegendEntries)
+        {
+            swatchBrush.Color = color;
+            g.FillEllipse(swatchBrush, boxX + 10f, y + 3f, 9f, 9f);
+            g.DrawString(label, itemFont, textBrush, boxX + 25f, y);
+            y += rowHeight;
+        }
     }
 
     private void DrawOriginCrosshair(Graphics g)
