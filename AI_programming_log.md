@@ -1170,4 +1170,21 @@ public static double? EstimateTemperatureKelvin(double? colorIndex)
 2. **Test Verification Output (`dotnet run --no-build --no-restore --project StarChart3D.Tests`):**
    - `Build succeeded. 0 Warning(s), 0 Error(s)`
    - `Summary: 32 passed, 0 failed.` (covering `hyg_stars.csv` 10,306 stars, `starchart.csv` 493 valid + 6 sentinel skips, `Tau Cet`, `61 Cyg B`, `sdM4`/`DA2` spectral mapping, `Camera3D` pole clamping, `Sol -> Proxima Centauri` bearing/path, `Sol -> Vega` multi-hop A* routing at 10 ly limit, `SpaceshipFlightController` quaternion flight, and `StarTelemetry` solar luminosity/temperature).
+
+---
+
+### Commit 5 — Rendering Pipeline Optimization (`StarRenderCache.cs` & Two-Tier GDI+ Rasterization)
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 19 — Research and Apply Performance Optimizations to Minimize 3D Lag
+> Profile and eliminate CPU/GDI+ rendering bottlenecks in the 60 FPS star chart viewport so exploring 10,306 stars stays smooth with minimal frame lag.
+
+#### Bottlenecks Identified & Fixes Applied
+1. **Eliminated 600,000+ Per-Second Spectral String Parses (`StarRenderCache.cs`):** Previously, `BuildProjectedStars()` called `SpectralColorMapper.GetBaseColor(star)` (trimming and parsing `SpectralClass` strings) and `StarCollection.GetStars()` (LINQ iterator) for every star on every frame. `StarRenderCache` precomputes `PositionLy`, `BaseColor`, `IntrinsicRadius`, `AbsMagAlphaBias`, and `LabelBasePriority` into contiguous `Entry[]` arrays once per dataset load.
+2. **Two-Tier Rasterization & Selective Depth Sorting:** Previously, `OnPaint` sorted all ~10,000 projected stars and drew every 1 px star as an anti-aliased `FillEllipse`. Splitting into `_dimStarsBuffer` (`radius <= 1.55` px, drawn unsorted as fast `FillRectangle` pixels under `SmoothingMode.None` + `CompositingQuality.HighSpeed`) and `_brightStarsBuffer` (sorted far-to-near and drawn with `SmoothingMode.AntiAlias` + halos) eliminates ~90% of ellipse anti-aliasing and sorting overhead.
+3. **Zero-LINQ Label Selection & Cached `MeasureString` Sizes:** Replaced per-frame LINQ sorting over 10,306 stars with pre-filtered `_labelCandidateBuffer` and cached `(Normal, Bold)` `SizeF` measurements in `_labelSizeCache` per star ID, eliminating repeated GDI+ `MeasureString` layout calls.
+4. **Live FPS Telemetry:** Added smoothed frame-rate (`FPS`) readout to the HUD overlay.
+5. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded (**0 warnings, 0 errors**) and `StarChart3D.Tests` passed **32 / 32**.
 3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.

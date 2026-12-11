@@ -714,6 +714,7 @@ public class MainForm : Form
     {
         _starCollection.LoadFromCsv(option.FullPath);
         _activeDatasetName = option.Name;
+        _viewport.NotifyDatasetReloaded();
         ClearPlannedRoute();
         RefreshSearchAutocomplete();
         Star? initial = GetInitialStar();

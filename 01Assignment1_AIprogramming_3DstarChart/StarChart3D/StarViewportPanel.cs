@@ -21,8 +21,14 @@ public sealed class StarViewportPanel : Panel
     private bool _showStarNames = true;
     private bool _showSpaceDust = true;
     private bool _showSectorGrid = true;
-    private readonly List<ProjectedStar> _projectedBuffer = new(4096);
+    private readonly StarRenderCache _renderCache = new();
+    private readonly List<ProjectedStar> _projectedBuffer = new(2048);
+    private readonly List<ProjectedStar> _dimStarsBuffer = new(8192);
+    private readonly List<ProjectedStar> _brightStarsBuffer = new(1024);
+    private readonly List<ProjectedStar> _labelCandidateBuffer = new(512);
+    private readonly Dictionary<int, (SizeF Normal, SizeF Bold)> _labelSizeCache = new(1024);
     private readonly List<RectangleF> _placedLabelBounds = new(MaxLabelsPerFrame);
+    private float _smoothedFps = 60f;
 
     private readonly StarFlightAnimator _animator = new();
     private readonly SpaceDustField _dustField = new();
@@ -116,8 +122,18 @@ public sealed class StarViewportPanel : Panel
         set
         {
             _starCollection = value;
-            Invalidate();
+            NotifyDatasetReloaded();
         }
+    }
+
+    /// <summary>
+    /// Rebuilds precomputed star render metadata and clears label measurement caches after a dataset reload.
+    /// </summary>
+    public void NotifyDatasetReloaded()
+    {
+        _renderCache.Rebuild(_starCollection);
+        _labelSizeCache.Clear();
+        Invalidate();
     }
 
     /// <summary>
@@ -489,7 +505,9 @@ public sealed class StarViewportPanel : Panel
         base.OnPaint(e);
 
         Graphics g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.CompositingQuality = CompositingQuality.HighSpeed;
+        g.PixelOffsetMode = PixelOffsetMode.HighSpeed;
+        g.SmoothingMode = SmoothingMode.None;
         g.Clear(BackColor);
 
         if (_starCollection is null || Width <= 0 || Height <= 0)
@@ -497,21 +515,34 @@ public sealed class StarViewportPanel : Panel
             return;
         }
 
+        BuildProjectedStars();
+
+        // Fast pass: draw distant dim stars (radius <= 1.55 px) as unaliased pixel squares without sorting.
+        foreach (ProjectedStar item in _dimStarsBuffer)
+        {
+            float r = item.Radius;
+            float d = r * 2f;
+            _coreBrush.Color = item.Color;
+            g.FillRectangle(_coreBrush, item.Screen.X - r, item.Screen.Y - r, d, d);
+        }
+
+        // Anti-aliased pass for sector grid, routes, bright stars/halos, spaceship, and dust.
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+
         if (_showSectorGrid)
         {
             _sectorGrid.Render(g, Camera, Width, Height);
         }
 
         DrawOriginCrosshair(g);
-        BuildProjectedStars();
 
-        // Draw far-to-near so closer bright stars render cleanly on top of distant background stars.
-        _projectedBuffer.Sort((a, b) => b.Depth.CompareTo(a.Depth));
+        // Sort only nearby/bright stars far-to-near instead of sorting all 10,000+ stars every frame.
+        _brightStarsBuffer.Sort((a, b) => b.Depth.CompareTo(a.Depth));
 
         DrawPlannedRoute(g);
         DrawFlightTrajectory(g);
 
-        foreach (ProjectedStar item in _projectedBuffer)
+        foreach (ProjectedStar item in _brightStarsBuffer)
         {
             float r = item.Radius;
             if (r >= 2.2f)
@@ -617,6 +648,8 @@ public sealed class StarViewportPanel : Panel
         double now = _frameClock.Elapsed.TotalSeconds;
         float deltaSeconds = (float)Math.Clamp(now - _lastFrameTimeSeconds, 0.001, 0.1);
         _lastFrameTimeSeconds = now;
+        float instantFps = 1f / Math.Max(deltaSeconds, 0.001f);
+        _smoothedFps = _smoothedFps * 0.9f + instantFps * 0.1f;
 
         bool changed = false;
 
@@ -712,7 +745,11 @@ public sealed class StarViewportPanel : Panel
     private void BuildProjectedStars()
     {
         _projectedBuffer.Clear();
-        if (_starCollection is null)
+        _dimStarsBuffer.Clear();
+        _brightStarsBuffer.Clear();
+
+        ReadOnlySpan<StarRenderCache.Entry> entries = _renderCache.GetEntries(_properNamesOnly);
+        if (entries.IsEmpty)
         {
             return;
         }
@@ -723,59 +760,96 @@ public sealed class StarViewportPanel : Panel
         float focalLength = (Height * 0.5f) / MathF.Tan(fovRadians * 0.5f);
         float halfW = Width * 0.5f;
         float halfH = Height * 0.5f;
+        float maxW = Width + 32f;
+        float maxH = Height + 32f;
 
-        foreach (Star star in _starCollection.GetStars(_properNamesOnly))
+        for (int i = 0; i < entries.Length; i++)
         {
-            Vector3 delta = star.PositionLightYears - eye;
+            ref readonly StarRenderCache.Entry entry = ref entries[i];
+            Vector3 delta = entry.PositionLy - eye;
             float camZ = Vector3.Dot(delta, forward);
             if (camZ <= 0.1f)
             {
                 continue;
             }
 
+            float invZ = focalLength / camZ;
             float camX = Vector3.Dot(delta, right);
             float camY = Vector3.Dot(delta, up);
 
-            float sx = halfW + (camX / camZ) * focalLength;
-            float sy = halfH - (camY / camZ) * focalLength;
+            float sx = halfW + camX * invZ;
+            float sy = halfH - camY * invZ;
 
-            if (sx < -32f || sx > Width + 32f || sy < -32f || sy > Height + 32f)
+            if (sx < -32f || sx > maxW || sy < -32f || sy > maxH)
             {
                 continue;
             }
 
-            float radius = ComputeStarRadius(star, camZ);
-            Color color = ComputeSpectralDisplayColor(star, camZ);
+            float perspective = Math.Clamp(26f / Math.Max(camZ, 3.5f), 0.5f, 1.9f);
+            float radius = Math.Clamp(entry.IntrinsicRadius * perspective, 1.0f, 6.5f);
+            int alpha = (int)Math.Clamp(255f - camZ * 0.25f - entry.AbsMagAlphaBias, 125f, 255f);
+            Color color = Color.FromArgb(alpha, entry.BaseColor.R, entry.BaseColor.G, entry.BaseColor.B);
 
-            _projectedBuffer.Add(new ProjectedStar(star, new PointF(sx, sy), camZ, radius, color));
+            var projected = new ProjectedStar(
+                entry.Star,
+                new PointF(sx, sy),
+                camZ,
+                radius,
+                color,
+                entry.LabelBasePriority - camZ);
+
+            _projectedBuffer.Add(projected);
+            if (radius > 1.55f)
+            {
+                _brightStarsBuffer.Add(projected);
+            }
+            else
+            {
+                _dimStarsBuffer.Add(projected);
+            }
         }
     }
 
     private void DrawStarLabels(Graphics g)
     {
         _placedLabelBounds.Clear();
+        _labelCandidateBuffer.Clear();
 
-        List<ProjectedStar> labelCandidates = _projectedBuffer
-            .Where(p => p.Screen.X >= 8f && p.Screen.X <= Width - 80f && p.Screen.Y >= 8f && p.Screen.Y <= Height - 40f)
-            .OrderByDescending(p => ReferenceEquals(p.Star, _currentStar) ? 20_000f : 0f)
-            .ThenByDescending(p => p.Star.Id == 0 ? 10_000f : 0f)
-            .ThenByDescending(p => p.Star.HasProperName ? 1_000f : 0f)
-            .ThenBy(p => p.Depth + (float)p.Star.AbsoluteMagnitude * 2.5f)
-            .Take(MaxLabelsPerFrame * 4)
-            .ToList();
+        float maxX = Width - 80f;
+        float maxY = Height - 40f;
 
-        int drawn = 0;
-        foreach (ProjectedStar item in labelCandidates)
+        for (int i = 0; i < _projectedBuffer.Count; i++)
         {
-            if (drawn >= MaxLabelsPerFrame)
+            ProjectedStar p = _projectedBuffer[i];
+            if (p.Screen.X < 8f || p.Screen.X > maxX || p.Screen.Y < 8f || p.Screen.Y > maxY)
             {
-                break;
+                continue;
             }
 
+            // Skip faint far-away catalogue stars from label sorting unless proper-named or close.
+            if (p.Radius <= 1.35f && !p.Star.HasProperName && p.Depth > 45f)
+            {
+                continue;
+            }
+
+            _labelCandidateBuffer.Add(p);
+        }
+
+        _labelCandidateBuffer.Sort((a, b) =>
+        {
+            float pa = ReferenceEquals(a.Star, _currentStar) ? a.LabelScore + 200_000f : a.LabelScore;
+            float pb = ReferenceEquals(b.Star, _currentStar) ? b.LabelScore + 200_000f : b.LabelScore;
+            return pb.CompareTo(pa);
+        });
+
+        int drawn = 0;
+        for (int i = 0; i < _labelCandidateBuffer.Count && drawn < MaxLabelsPerFrame; i++)
+        {
+            ProjectedStar item = _labelCandidateBuffer[i];
             bool isFocus = ReferenceEquals(item.Star, _currentStar) || item.Star.Id == 0;
             Font font = isFocus ? _boldLabelFont : _labelFont;
             string text = item.Star.DisplayName;
-            SizeF size = g.MeasureString(text, font);
+            SizeF size = MeasureLabelCached(g, item.Star.Id, text, isFocus, font);
 
             float lx = item.Screen.X + item.Radius + 4f;
             float ly = item.Screen.Y - size.Height * 0.5f;
@@ -794,6 +868,17 @@ public sealed class StarViewportPanel : Panel
             _placedLabelBounds.Add(rect);
             drawn++;
         }
+    }
+
+    private SizeF MeasureLabelCached(Graphics g, int starId, string text, bool bold, Font font)
+    {
+        if (!_labelSizeCache.TryGetValue(starId, out (SizeF Normal, SizeF Bold) cached))
+        {
+            cached = (g.MeasureString(text, _labelFont), g.MeasureString(text, _boldLabelFont));
+            _labelSizeCache[starId] = cached;
+        }
+
+        return bold ? cached.Bold : cached.Normal;
     }
 
     private void DrawCurrentStarReticle(Graphics g)
@@ -899,20 +984,6 @@ public sealed class StarViewportPanel : Panel
             }
         }
         return false;
-    }
-
-    private static float ComputeStarRadius(Star star, float camZ)
-    {
-        float intrinsic = Math.Clamp(3.2f - (float)star.AbsoluteMagnitude * 0.16f, 1.0f, 5.0f);
-        float perspective = Math.Clamp(26f / MathF.Max(camZ, 3.5f), 0.5f, 1.9f);
-        return Math.Clamp(intrinsic * perspective, 1.0f, 6.5f);
-    }
-
-    private static Color ComputeSpectralDisplayColor(Star star, float camZ)
-    {
-        Color baseColor = SpectralColorMapper.GetBaseColor(star);
-        int alpha = (int)Math.Clamp(255f - camZ * 0.25f - (float)star.AbsoluteMagnitude * 5f, 125f, 255f);
-        return Color.FromArgb(alpha, baseColor.R, baseColor.G, baseColor.B);
     }
 
     private void DrawSpectralLegend(Graphics g)
@@ -1033,7 +1104,7 @@ public sealed class StarViewportPanel : Panel
                 : string.Empty);
         string hud =
             $"Visible: {visibleCount:N0} / {totalInMode:N0} ({filterMode})   |   " +
-            $"Cam Dist: {Camera.Distance:F1} ly   |   System: {_currentStar?.DisplayName ?? "Free"}{flightState}";
+            $"Cam Dist: {Camera.Distance:F1} ly   |   System: {_currentStar?.DisplayName ?? "Free"}   |   {_smoothedFps:F0} FPS{flightState}";
         g.DrawString(hud, _hudFont, _hudBrush, 14f, Height - 28f);
     }
 
@@ -1042,5 +1113,6 @@ public sealed class StarViewportPanel : Panel
         PointF Screen,
         float Depth,
         float Radius,
-        Color Color);
+        Color Color,
+        float LabelScore);
 }
