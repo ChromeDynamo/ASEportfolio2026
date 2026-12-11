@@ -421,3 +421,148 @@ public sealed class StarCollection
    - `Tau Ceti (unnamed in HYG proper): Tau Cet (G8V, 11.91 ly, mag 3.49)`
    - `61 Cyg A: 61 Cyg (K5V, 11.37 ly, mag 5.20)` / `61 Cyg B: 61 Cyg B (K7V, 11.41 ly, mag 6.05)`
    - Nearest 5 stars verified: Proxima Centauri (4.23 ly), Toliman (4.32 ly), Rigil Kentaurus (4.32 ly), Barnard's Star (5.95 ly), Wolf 359 (7.80 ly).
+
+---
+
+## Feature 2 — 3D Visualising the Star Chart (`feature2-visualising-star-chart`)
+
+### Commit 1 — 3D Perspective Camera & Point/Shape Star Rendering
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature2-visualising-star-chart`
+
+#### Prompt 6 — Create `Camera3D.cs` and `StarViewportPanel.cs` to Render Stars in 3D
+> Implement a 3D perspective camera (`Camera3D.cs`) and a double-buffered WinForms viewport (`StarViewportPanel.cs`) that projects all loaded stars from light-year coordinates onto screen space, scales star size by depth and absolute magnitude, and renders them in `MainForm.cs`.
+
+#### Generated Code (`Camera3D.cs`, `StarViewportPanel.cs`, `MainForm.cs`)
+```csharp
+// Camera3D.cs
+using System.Numerics;
+
+namespace StarChart3D;
+
+public sealed class Camera3D
+{
+    private const float MinDistanceLightYears = 0.5f;
+    private const float MaxDistanceLightYears = 2500f;
+    private const float MaxPitchRadians = 1.48f;
+
+    public Vector3 Target { get; set; } = Vector3.Zero;
+    public float Yaw { get; set; } = 0.6f;
+    public float Pitch { get; private set; } = 0.35f;
+    public float Distance { get; private set; } = 40f;
+    public float FieldOfViewDegrees { get; set; } = 60f;
+
+    public Vector3 EyePosition => Target + BackwardVector * Distance;
+    public Vector3 Forward => -BackwardVector;
+    public Vector3 Right => Vector3.Normalize(Vector3.Cross(Forward, Vector3.UnitZ));
+    public Vector3 Up => Vector3.Normalize(Vector3.Cross(Right, Forward));
+
+    private Vector3 BackwardVector
+    {
+        get
+        {
+            float cosPitch = MathF.Cos(Pitch);
+            float sinPitch = MathF.Sin(Pitch);
+            float cosYaw = MathF.Cos(Yaw);
+            float sinYaw = MathF.Sin(Yaw);
+            return Vector3.Normalize(new Vector3(cosPitch * cosYaw, cosPitch * sinYaw, sinPitch));
+        }
+    }
+
+    public void Rotate(float deltaYawRadians, float deltaPitchRadians)
+    {
+        Yaw += deltaYawRadians;
+        Pitch = Math.Clamp(Pitch + deltaPitchRadians, -MaxPitchRadians, MaxPitchRadians);
+    }
+
+    public void ZoomByFactor(float zoomFactor)
+    {
+        if (zoomFactor <= 0f || float.IsNaN(zoomFactor)) return;
+        Distance = Math.Clamp(Distance * zoomFactor, MinDistanceLightYears, MaxDistanceLightYears);
+    }
+
+    public void Pan(float rightDelta, float upDelta, float forwardDelta = 0f)
+    {
+        Target += Right * rightDelta + Up * upDelta + Forward * forwardDelta;
+    }
+
+    public void Reset()
+    {
+        Target = Vector3.Zero;
+        Yaw = 0.6f;
+        Pitch = 0.35f;
+        Distance = 40f;
+    }
+
+    public bool TryProject(Vector3 worldPosition, int viewportWidth, int viewportHeight, out PointF screenPoint, out float depthLightYears)
+    {
+        screenPoint = PointF.Empty;
+        depthLightYears = 0f;
+        if (viewportWidth <= 0 || viewportHeight <= 0) return false;
+
+        Vector3 forward = Forward;
+        Vector3 right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitZ));
+        Vector3 up = Vector3.Normalize(Vector3.Cross(right, forward));
+
+        Vector3 delta = worldPosition - EyePosition;
+        float camZ = Vector3.Dot(delta, forward);
+        if (camZ <= 0.1f) return false;
+
+        float camX = Vector3.Dot(delta, right);
+        float camY = Vector3.Dot(delta, up);
+        float fovRadians = FieldOfViewDegrees * (MathF.PI / 180f);
+        float focalLength = (viewportHeight * 0.5f) / MathF.Tan(fovRadians * 0.5f);
+
+        float sx = viewportWidth * 0.5f + (camX / camZ) * focalLength;
+        float sy = viewportHeight * 0.5f - (camY / camZ) * focalLength;
+        if (sx < -64f || sx > viewportWidth + 64f || sy < -64f || sy > viewportHeight + 64f) return false;
+
+        screenPoint = new PointF(sx, sy);
+        depthLightYears = camZ;
+        return true;
+    }
+}
+```
+
+```csharp
+// StarViewportPanel.cs (core projection & paint loop)
+protected override void OnPaint(PaintEventArgs e)
+{
+    base.OnPaint(e);
+    Graphics g = e.Graphics;
+    g.SmoothingMode = SmoothingMode.AntiAlias;
+    g.Clear(BackColor);
+
+    if (_starCollection is null || Width <= 0 || Height <= 0) return;
+
+    DrawOriginCrosshair(g);
+    BuildProjectedStars();
+    _projectedBuffer.Sort((a, b) => b.Depth.CompareTo(a.Depth));
+
+    using var coreBrush = new SolidBrush(Color.White);
+    using var haloBrush = new SolidBrush(Color.FromArgb(70, 180, 210, 255));
+
+    foreach (ProjectedStar item in _projectedBuffer)
+    {
+        float r = item.Radius;
+        if (r >= 2.2f)
+        {
+            float haloRadius = r * 2.1f;
+            g.FillEllipse(haloBrush, item.Screen.X - haloRadius, item.Screen.Y - haloRadius, haloRadius * 2f, haloRadius * 2f);
+        }
+        coreBrush.Color = item.Color;
+        g.FillEllipse(coreBrush, item.Screen.X - r, item.Screen.Y - r, r * 2f, r * 2f);
+    }
+
+    DrawHudOverlay(g, _projectedBuffer.Count);
+}
+```
+
+#### Engineering Critique & Decisions
+1. **Avoiding Per-Star Vector Re-normalization:** Calling `Camera.TryProject()` inside a 10,306-star loop would recompute `EyePosition`, `Forward`, `Right`, `Up`, and `MathF.Tan` 10,306 times per frame. Precomputing the camera basis once in `BuildProjectedStars()` eliminates redundant trigonometry and keeps GDI+ redraws responsive.
+2. **Gimbal-Flip Prevention:** Pitch is clamped to `±1.48` radians (~±85°) because `Vector3.Cross(Forward, Vector3.UnitZ)` becomes degenerate (zero length) if the camera looks straight up/down along the Z pole.
+3. **Apparent Magnitude vs. Absolute Magnitude in 3D:** Using raw `Magnitude` (apparent brightness as seen from Earth) would make Sol (`-26.7`) dominate the screen even from 1,000 ly away, while dim nearby red dwarfs would look tiny even right beside the camera. Using `AbsoluteMagnitude` combined with `1 / camZ` perspective attenuation behaves consistently regardless of where the camera flies.
+4. **WinForms Dock Z-Order Bug Avoided:** In `MainForm.cs`, `Controls.Add(_viewport)` (`DockStyle.Fill`) is added *before* `Controls.Add(_statusLabel)` (`DockStyle.Top`). Reversing that order causes `_statusLabel` to overlap the top 36 pixels of the viewport.
+5. **`.NET 10` WinForms Analyzer Error (`WFO1000`) Caught & Fixed:** The first build failed with `error WFO1000: Property 'StarCollection' does not configure the code serialization for its property content`. In .NET 9/10 WinForms, custom `Control` properties that hold runtime domain data must be decorated with `[Browsable(false)]` and `[DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]` so the WinForms designer does not attempt to serialize them.
+6. **Verification:** Re-ran `dotnet build --no-restore StarChart3D.sln`, which succeeded with 0 warnings and 0 errors.

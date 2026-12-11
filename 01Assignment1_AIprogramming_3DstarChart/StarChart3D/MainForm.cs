@@ -7,6 +7,7 @@ public class MainForm : Form
 {
     private readonly StarCollection _starCollection;
     private readonly Label _statusLabel;
+    private readonly StarViewportPanel _viewport;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MainForm"/> class and loads the star catalogue.
@@ -16,7 +17,7 @@ public class MainForm : Form
         Text = "3D Star Chart - ASE Component 1";
         Size = new Size(1280, 800);
         MinimumSize = new Size(960, 600);
-        BackColor = Color.Black;
+        BackColor = Color.FromArgb(6, 8, 16);
         ForeColor = Color.White;
         StartPosition = FormStartPosition.CenterScreen;
 
@@ -33,6 +34,13 @@ public class MainForm : Form
             Text = $"Loaded {_starCollection.Count:N0} stars from HYG v4.1 ({_starCollection.ProperNamedCount:N0} proper-named, {_starCollection.Count - _starCollection.ProperNamedCount:N0} catalogue-named)."
         };
 
+        _viewport = new StarViewportPanel
+        {
+            Dock = DockStyle.Fill,
+            StarCollection = _starCollection
+        };
+
+        Controls.Add(_viewport);
         Controls.Add(_statusLabel);
     }
 }
