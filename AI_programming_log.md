@@ -969,4 +969,54 @@ public static class NavigationMath
 2. **Co-located Zero-Planar-Distance Guard:** Checking `planarDistance > 1e-9` prevents `Atan2(0, 0)` ambiguity for stars directly along the polar Z axis or coincident coordinates.
 3. **WinForms Dock Order with Right Panel:** Added `_viewport` (`DockStyle.Fill`) before `_navPanel` (`DockStyle.Right`) and `_topBar` (`DockStyle.Top`) so the 3D viewport occupies only the remaining client area cleanly without overlapping the side panel.
 4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
+
+---
+
+### Commit 4 — Click Local Star (or 3D Star) to Animate & Update Local Star List
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature3-3d_movement`
+
+#### Prompt 14 — Click Local Star to Animate Flight and Refresh Navigation List
+> Wire single-click selection on the Local Stars `ListView` (and direct click-to-pick in the 3D viewport) so clicking a star smoothly animates the 3D camera along a dashed trajectory reticle to the destination star and updates the local stars list upon arrival, plus add a `Return to Sol` button.
+
+#### Generated Code (`StarViewportPanel.cs` click-picking & `MainForm.cs` event wiring)
+```csharp
+// StarViewportPanel.cs
+public void FlyToStar(Star destination)
+{
+    ArgumentNullException.ThrowIfNull(destination);
+    float jumpDistance = Vector3.Distance(Camera.Target, destination.PositionLightYears);
+    float duration = Math.Clamp(1.2f + jumpDistance * 0.035f, 1.3f, 3.6f);
+    _animator.StartFlightToStar(destination, Camera, arrivalDistanceLightYears: 8.5f, durationSeconds: duration);
+    EnsureFrameTimerRunning();
+    Invalidate();
+}
+
+private Star? PickStarAt(Point location)
+{
+    const float maxPickRadiusSq = 14f * 14f;
+    Star? best = null;
+    float bestScore = float.MaxValue;
+
+    foreach (ProjectedStar item in _projectedBuffer)
+    {
+        float dx = item.Screen.X - location.X;
+        float dy = item.Screen.Y - location.Y;
+        float distSq = dx * dx + dy * dy;
+        if (distSq <= maxPickRadiusSq)
+        {
+            float score = distSq + item.Depth * 0.01f;
+            if (score < bestScore) { bestScore = score; best = item.Star; }
+        }
+    }
+    return best;
+}
+```
+
+#### Engineering Critique & Decisions
+1. **Distinguishing Orbit Drag from Click-to-Select:** Both camera scanning and star picking use the left mouse button. Recording `_mouseDownPosition` and requiring `|dx| <= 4 && |dy| <= 4` on `MouseUp` ensures dragging to orbit the sky never accidentally triggers an unintended interstellar jump.
+2. **Dynamic Flight Duration Scaling:** Using a fixed 2-second animation feels slow when hopping 1.3 ly from Toliman to Proxima Centauri and rushed when flying 100 ly. Scaling `duration` via `Math.Clamp(1.2f + jumpDistance * 0.035f, 1.3f, 3.6f)` keeps both short hops and long jumps smooth.
+3. **Single-Click Navigation & Immediate Focus Return:** Using `MouseClick` with `HitTest(e.Location)` launches travel on a single click (in addition to `ItemActivate` for keyboard Enter), and refocusing `_viewport` keeps WASD/arrow camera controls active during flight.
+4. **Verification:** `dotnet build --no-restore` succeeded with 0 warnings/errors, and `--verify-data` confirmed local star distances, bearings, and path angles around Sol.
 3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.

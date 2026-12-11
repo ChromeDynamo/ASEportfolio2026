@@ -31,6 +31,7 @@ public sealed class StarViewportPanel : Panel
     private Vector3 _lastCameraEyePosition;
 
     private Point _lastMousePosition;
+    private Point _mouseDownPosition;
     private bool _isRotating;
     private bool _isPanning;
 
@@ -38,6 +39,11 @@ public sealed class StarViewportPanel : Panel
     /// Occurs when a flight animation completes and arrives at a destination star.
     /// </summary>
     public event EventHandler<Star>? FlightArrived;
+
+    /// <summary>
+    /// Occurs when the user clicks directly on a star in the 3D viewport.
+    /// </summary>
+    public event EventHandler<Star>? StarClicked;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="StarViewportPanel"/> class.
@@ -176,6 +182,20 @@ public sealed class StarViewportPanel : Panel
     }
 
     /// <summary>
+    /// Smoothly animates the 3D camera from its current target to <paramref name="destination"/>.
+    /// </summary>
+    /// <param name="destination">Destination star to travel to.</param>
+    public void FlyToStar(Star destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        float jumpDistance = Vector3.Distance(Camera.Target, destination.PositionLightYears);
+        float duration = Math.Clamp(1.2f + jumpDistance * 0.035f, 1.3f, 3.6f);
+        _animator.StartFlightToStar(destination, Camera, arrivalDistanceLightYears: 8.5f, durationSeconds: duration);
+        EnsureFrameTimerRunning();
+        Invalidate();
+    }
+
+    /// <summary>
     /// Resets the camera back to its default Sol-centered view.
     /// </summary>
     public void ResetCamera()
@@ -236,6 +256,7 @@ public sealed class StarViewportPanel : Panel
         base.OnMouseDown(e);
         Focus();
         _lastMousePosition = e.Location;
+        _mouseDownPosition = e.Location;
 
         bool shiftHeld = (ModifierKeys & Keys.Shift) == Keys.Shift;
         if (e.Button == MouseButtons.Right || e.Button == MouseButtons.Middle || (e.Button == MouseButtons.Left && shiftHeld))
@@ -282,9 +303,24 @@ public sealed class StarViewportPanel : Panel
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        bool wasClick = e.Button == MouseButtons.Left &&
+                        _isRotating &&
+                        Math.Abs(e.X - _mouseDownPosition.X) <= 4 &&
+                        Math.Abs(e.Y - _mouseDownPosition.Y) <= 4;
+
         _isRotating = false;
         _isPanning = false;
         Cursor = Cursors.Default;
+
+        if (wasClick)
+        {
+            Star? picked = PickStarAt(e.Location);
+            if (picked is not null && !ReferenceEquals(picked, _currentStar))
+            {
+                StarClicked?.Invoke(this, picked);
+                FlyToStar(picked);
+            }
+        }
     }
 
     /// <inheritdoc />
@@ -348,6 +384,8 @@ public sealed class StarViewportPanel : Panel
 
         // Draw far-to-near so closer bright stars render cleanly on top of distant background stars.
         _projectedBuffer.Sort((a, b) => b.Depth.CompareTo(a.Depth));
+
+        DrawFlightTrajectory(g);
 
         using var coreBrush = new SolidBrush(Color.White);
         using var haloBrush = new SolidBrush(Color.FromArgb(70, 180, 210, 255));
@@ -617,6 +655,57 @@ public sealed class StarViewportPanel : Panel
 
         using var pen = new Pen(Color.FromArgb(200, 110, 220, 255), 1.4f);
         g.DrawEllipse(pen, p.X - 11f, p.Y - 11f, 22f, 22f);
+    }
+
+    private void DrawFlightTrajectory(Graphics g)
+    {
+        if (!_animator.IsAnimating || _animator.DestinationStar is not { } dest)
+        {
+            return;
+        }
+
+        if (Camera.TryProject(dest.PositionLightYears, Width, Height, out PointF destScreen, out _))
+        {
+            using var destPen = new Pen(Color.FromArgb(220, 255, 215, 95), 1.5f);
+            g.DrawEllipse(destPen, destScreen.X - 13f, destScreen.Y - 13f, 26f, 26f);
+
+            if (_currentStar is not null &&
+                !ReferenceEquals(_currentStar, dest) &&
+                Camera.TryProject(_currentStar.PositionLightYears, Width, Height, out PointF originScreen, out _))
+            {
+                using var pathPen = new Pen(Color.FromArgb(140, 120, 210, 255), 1.2f)
+                {
+                    DashStyle = DashStyle.Dash
+                };
+                g.DrawLine(pathPen, originScreen, destScreen);
+            }
+        }
+    }
+
+    private Star? PickStarAt(Point location)
+    {
+        const float maxPickRadiusSq = 14f * 14f;
+        Star? best = null;
+        float bestScore = float.MaxValue;
+
+        foreach (ProjectedStar item in _projectedBuffer)
+        {
+            float dx = item.Screen.X - location.X;
+            float dy = item.Screen.Y - location.Y;
+            float distSq = dx * dx + dy * dy;
+            if (distSq <= maxPickRadiusSq)
+            {
+                // Prefer stars closest to the cursor, using camera depth as tiebreaker.
+                float score = distSq + item.Depth * 0.01f;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    best = item.Star;
+                }
+            }
+        }
+
+        return best;
     }
 
     private bool OverlapsExistingLabel(RectangleF candidate)

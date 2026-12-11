@@ -45,6 +45,7 @@ public class MainForm : Form
             Dock = DockStyle.Fill,
             StarCollection = _starCollection
         };
+        _viewport.FlightArrived += (_, arrivedStar) => SetCurrentStar(arrivedStar);
 
         _topBar = new Panel
         {
@@ -219,6 +220,15 @@ public class MainForm : Form
             Text = "Return to Sol"
         };
         _returnToSolButton.FlatAppearance.BorderColor = Color.FromArgb(70, 95, 140);
+        _returnToSolButton.Click += (_, _) =>
+        {
+            Star? sol = GetInitialStar();
+            if (sol is not null)
+            {
+                _viewport.FlyToStar(sol);
+            }
+            _viewport.Focus();
+        };
 
         _localStarsListView = new ListView
         {
@@ -237,6 +247,24 @@ public class MainForm : Form
         _localStarsListView.Columns.Add("Dist(ly)", 62, HorizontalAlignment.Right);
         _localStarsListView.Columns.Add("Brg(°)", 54, HorizontalAlignment.Right);
         _localStarsListView.Columns.Add("Path(°)", 56, HorizontalAlignment.Right);
+        _localStarsListView.MouseClick += (_, e) =>
+        {
+            ListViewHitTestInfo hit = _localStarsListView.HitTest(e.Location);
+            if (hit.Item?.Tag is LocalStarRoute route)
+            {
+                _viewport.FlyToStar(route.Destination);
+                _viewport.Focus();
+            }
+        };
+        _localStarsListView.ItemActivate += (_, _) =>
+        {
+            if (_localStarsListView.SelectedItems.Count > 0 &&
+                _localStarsListView.SelectedItems[0].Tag is LocalStarRoute route)
+            {
+                _viewport.FlyToStar(route.Destination);
+                _viewport.Focus();
+            }
+        };
 
         _navPanel.Controls.Add(_localStarsListView);
         _navPanel.Controls.Add(_returnToSolButton);
