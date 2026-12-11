@@ -13,6 +13,7 @@ public class MainForm : Form
     private readonly CheckBox _properNamesOnlyCheckBox;
     private readonly CheckBox _showNamesCheckBox;
     private readonly CheckBox _showDustCheckBox;
+    private readonly CheckBox _showGridCheckBox;
     private readonly CheckBox _flightModeCheckBox;
     private readonly Button _replayIntroButton;
     private readonly Button _resetViewButton;
@@ -154,6 +155,22 @@ public class MainForm : Form
             _viewport.Focus();
         };
 
+        _showGridCheckBox = new CheckBox
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            Checked = true,
+            Padding = new Padding(8, 4, 8, 0),
+            ForeColor = Color.WhiteSmoke,
+            Font = new Font("Segoe UI", 9.5f),
+            Text = "Grid (G)"
+        };
+        _showGridCheckBox.CheckedChanged += (_, _) =>
+        {
+            _viewport.ShowSectorGrid = _showGridCheckBox.Checked;
+            _viewport.Focus();
+        };
+
         _flightModeCheckBox = new CheckBox
         {
             Dock = DockStyle.Right,
@@ -233,10 +250,10 @@ public class MainForm : Form
         _currentSystemDetailsLabel = new Label
         {
             Dock = DockStyle.Top,
-            Height = 42,
+            Height = 56,
             ForeColor = Color.LightSteelBlue,
-            Font = new Font("Consolas", 8.5f),
-            Text = "Spectral: - | Mag: -"
+            Font = new Font("Consolas", 8.25f),
+            Text = "Spectral: - | Temp: - | Lum: -"
         };
 
         _localStarsTitleLabel = new Label
@@ -437,6 +454,7 @@ public class MainForm : Form
         _topBar.Controls.Add(_properNamesOnlyCheckBox);
         _topBar.Controls.Add(_showNamesCheckBox);
         _topBar.Controls.Add(_showDustCheckBox);
+        _topBar.Controls.Add(_showGridCheckBox);
         _topBar.Controls.Add(_flightModeCheckBox);
         _topBar.Controls.Add(_replayIntroButton);
         _topBar.Controls.Add(_resetViewButton);
@@ -465,10 +483,7 @@ public class MainForm : Form
         _currentStar = star;
         _viewport.CurrentStar = star;
         _currentSystemHeaderLabel.Text = $"Current: {star.DisplayName}";
-        string spec = string.IsNullOrWhiteSpace(star.SpectralClass) ? "?" : star.SpectralClass;
-        _currentSystemDetailsLabel.Text =
-            $"Spec: {spec} | AbsMag: {star.AbsoluteMagnitude:F2}\n" +
-            $"Sol Dist: {star.DistanceLightYears:F2} ly";
+        _currentSystemDetailsLabel.Text = StarTelemetry.FormatSummary(star);
         RefreshLocalStarsList();
     }
 
@@ -545,6 +560,10 @@ public class MainForm : Form
 
         if (_viewport.HandleCameraKeyDown(e.KeyCode))
         {
+            if (e.KeyCode == Keys.G && _showGridCheckBox.Checked != _viewport.ShowSectorGrid)
+            {
+                _showGridCheckBox.Checked = _viewport.ShowSectorGrid;
+            }
             e.Handled = true;
             e.SuppressKeyPress = true;
             return;

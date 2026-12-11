@@ -20,11 +20,13 @@ public sealed class StarViewportPanel : Panel
     private bool _properNamesOnly;
     private bool _showStarNames = true;
     private bool _showSpaceDust = true;
+    private bool _showSectorGrid = true;
     private readonly List<ProjectedStar> _projectedBuffer = new(4096);
     private readonly List<RectangleF> _placedLabelBounds = new(MaxLabelsPerFrame);
 
     private readonly StarFlightAnimator _animator = new();
     private readonly SpaceDustField _dustField = new();
+    private readonly SectorGridRenderer _sectorGrid = new();
     private readonly SpaceshipFlightController _shipController = new();
     private readonly SpaceshipModel3D _shipModel = new();
     private readonly HashSet<Keys> _pressedKeys = [];
@@ -214,6 +216,25 @@ public sealed class StarViewportPanel : Panel
     }
 
     /// <summary>
+    /// Gets or sets a value indicating whether the 3D equatorial sector grid and distance rings are rendered.
+    /// </summary>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool ShowSectorGrid
+    {
+        get => _showSectorGrid;
+        set
+        {
+            if (_showSectorGrid == value)
+            {
+                return;
+            }
+            _showSectorGrid = value;
+            Invalidate();
+        }
+    }
+
+    /// <summary>
     /// Gets or sets a value indicating whether 6-DOF Elite-style spaceship free-flight mode is active.
     /// </summary>
     [Browsable(false)]
@@ -305,6 +326,12 @@ public sealed class StarViewportPanel : Panel
         if (keyCode == Keys.F)
         {
             FlightMode = !FlightMode;
+            return true;
+        }
+
+        if (keyCode == Keys.G)
+        {
+            ShowSectorGrid = !ShowSectorGrid;
             return true;
         }
 
@@ -470,6 +497,11 @@ public sealed class StarViewportPanel : Panel
             return;
         }
 
+        if (_showSectorGrid)
+        {
+            _sectorGrid.Render(g, Camera, Width, Height);
+        }
+
         DrawOriginCrosshair(g);
         BuildProjectedStars();
 
@@ -558,6 +590,7 @@ public sealed class StarViewportPanel : Panel
             _trajectoryPen.Dispose();
             _routePen.Dispose();
             _routeNodePen.Dispose();
+            _sectorGrid.DisposeResources();
         }
         base.Dispose(disposing);
     }

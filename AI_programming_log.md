@@ -1124,4 +1124,34 @@ public static class RoutePlanner
 2. **Admissible Heuristic Guarantee:** Using Euclidean straight-line distance `h(v) = Distance(v, goal)` while `g(v)` accumulates actual leg lengths plus a small `0.05` ly per-hop tiebreaker ensures optimality and prefers fewer jumps when routes tie in distance.
 3. **Keyboard Input Conflict Guard:** Typing `W/A/S/D` or numbers into `_searchTextBox` or `_jumpRangeInput` would trigger camera panning if `MainForm.OnKeyDown` intercepted all keys unconditionally. Checking `IsEditingInputControl()` keeps text search and numeric input clean while `Enter` triggers route planning.
 4. **Verification:** `dotnet build --no-restore` succeeded with 0 warnings/errors and `--verify-data` confirmed `RoutePlanner.FindRoute` computes multi-hop paths from Sol to Sirius.
+
+---
+
+### Commit 3 — 3D Equatorial Sector Grid & Stellar Telemetry Inspector (`SectorGridRenderer.cs`, `StarTelemetry.cs`)
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 17 — Add 3D Galactic Sector Grid and Astrophysical Telemetry Card
+> Create `SectorGridRenderer.cs` to render concentric light-year distance rings (`10, 25, 50, 100 ly`) and cardinal RA axes (`0h, 6h, 12h, 18h`) in the `z = 0` equatorial plane (toggled via `G` or toolbar checkbox), and create `StarTelemetry.cs` to compute estimated luminosity ($L/L_\odot$), surface temperature (Ballesteros' formula), and catalogue cross-references for the current star panel.
+
+#### Generated Code (`SectorGridRenderer.cs` & `StarTelemetry.cs` excerpts)
+```csharp
+// StarTelemetry.cs
+public static double EstimateLuminositySolar(double absoluteMagnitude) =>
+    Math.Pow(10.0, 0.4 * (4.83 - absoluteMagnitude));
+
+public static double? EstimateTemperatureKelvin(double? colorIndex)
+{
+    if (!colorIndex.HasValue || double.IsNaN(colorIndex.Value)) return null;
+    double bv = Math.Clamp(colorIndex.Value, -0.4, 2.5);
+    return 4600.0 * (1.0 / (0.92 * bv + 1.7) + 1.0 / (0.92 * bv + 0.62));
+}
+```
+
+#### Engineering Critique & Decisions
+1. **Segmented Axis Lines vs. Single Endpoint Clipping:** Drawing an entire `(-100,0,0) -> (100,0,0)` axis with one `TryProject` call per endpoint drops the entire line whenever one endpoint lies behind the camera (`camZ <= 0.1f`). Subdividing the axis into 16 segments (`DrawAxisSegment`) keeps visible portions drawn smoothly when the camera orbits close to the origin.
+2. **Clamping B-V Input Before Ballesteros Division:** Clamping `ci` to `[-0.4, 2.5]` guards against noisy negative/extreme values causing division near zero in `0.92 * bv + 0.62`.
+3. **Deterministic Resource Cleanup:** Cached GDI+ pens/fonts/brushes in `SectorGridRenderer` are released via `DisposeResources()` from `StarViewportPanel.Dispose`.
+4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
 3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.

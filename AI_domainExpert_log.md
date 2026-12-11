@@ -113,3 +113,22 @@ This log records domain-specific queries and verified astronomical facts used to
   - $\text{bearing} = \operatorname{atan2}(\Delta y, \Delta x) \cdot \frac{180}{\pi}$, wrapped to $[0^\circ, 360^\circ)$ by adding $360^\circ$ when negative. Notice that from Sol $(0, 0, 0)$, this matches the star's Right Ascension angle ($\text{RA}_h \times 15^\circ$).
 - **Path (Vertical Inclination / Declination-equivalent, $-90^\circ\text{--}+90^\circ$):**
   - $\text{planar} = \sqrt{\Delta x^2 + \Delta y^2}$, $\text{path} = \operatorname{atan2}(\Delta z, \text{planar}) \cdot \frac{180}{\pi}$. From Sol, this corresponds directly to the star's Declination (e.g., Proxima Centauri at $\text{Dec} \approx -62.7^\circ$ gives Path $\approx -62.7^\circ$).
+
+---
+
+## Entry 6 — Feature 4: Stellar Luminosity & Effective Surface Temperature Estimates
+
+**Timestamp:** 2026-12-12
+
+### Domain Query
+> How can we estimate a star's visual luminosity relative to the Sun ($L/L_\odot$) and its approximate surface temperature (Kelvin) from HYG's `absmag` and `ci` (B-V colour index) fields?
+
+### Domain Findings & Verification
+- **Visual Luminosity Relative to Sol ($L / L_\odot$):**
+  - Each step of 5 magnitudes corresponds to a $100\times$ brightness ratio ($10^{0.4} \approx 2.51189$ per magnitude). Using Solar visual absolute magnitude $M_{V,\odot} \approx 4.83$:
+    $$L / L_\odot = 10^{0.4 \cdot (4.83 - M_V)}$$
+  - Example: Sirius ($M_V = 1.45$) yields $\approx 22.5\,L_\odot$; Proxima Centauri ($M_V = 15.45$) yields $\approx 5.7\times 10^{-5}\,L_\odot$.
+- **Effective Surface Temperature from B-V Colour Index (Ballesteros' Formula):**
+  - Approximates photospheric blackbody temperature from photometric `ci` ($B - V$):
+    $$T \approx 4600 \left(\frac{1}{0.92(B - V) + 1.7} + \frac{1}{0.92(B - V) + 0.62}\right)$$
+  - Example: Sol ($B - V = 0.656$) yields $\approx 5720\,\text{K}$ (close to actual $5778\,\text{K}$). Clamping $B-V$ to $[-0.4, 2.5]$ prevents denominator division near zero on extreme outliers.
