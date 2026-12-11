@@ -15,7 +15,14 @@ public class MainForm : Form
     private readonly CheckBox _showDustCheckBox;
     private readonly Button _replayIntroButton;
     private readonly Button _resetViewButton;
+    private readonly Panel _navPanel;
+    private readonly Label _currentSystemHeaderLabel;
+    private readonly Label _currentSystemDetailsLabel;
+    private readonly Label _localStarsTitleLabel;
+    private readonly ListView _localStarsListView;
+    private readonly Button _returnToSolButton;
     private readonly StarViewportPanel _viewport;
+    private Star? _currentStar;
     private string _activeDatasetName = "hyg_stars.csv";
 
     /// <summary>
@@ -140,6 +147,7 @@ public class MainForm : Form
         {
             _viewport.ProperNamesOnly = _properNamesOnlyCheckBox.Checked;
             UpdateStatusLabel();
+            RefreshLocalStarsList();
             _viewport.Focus();
         };
 
@@ -164,6 +172,78 @@ public class MainForm : Form
             Text = "Dataset:"
         };
 
+        _navPanel = new Panel
+        {
+            Dock = DockStyle.Right,
+            Width = 360,
+            Padding = new Padding(10),
+            BackColor = Color.FromArgb(14, 18, 28)
+        };
+
+        _currentSystemHeaderLabel = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 24,
+            ForeColor = Color.FromArgb(140, 210, 255),
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Text = "Current System: -"
+        };
+
+        _currentSystemDetailsLabel = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 42,
+            ForeColor = Color.LightSteelBlue,
+            Font = new Font("Consolas", 8.5f),
+            Text = "Spectral: - | Mag: -"
+        };
+
+        _localStarsTitleLabel = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 26,
+            Padding = new Padding(0, 6, 0, 0),
+            ForeColor = Color.WhiteSmoke,
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            Text = "Local Stars (8 Nearest)"
+        };
+
+        _returnToSolButton = new Button
+        {
+            Dock = DockStyle.Bottom,
+            Height = 34,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(34, 44, 68),
+            ForeColor = Color.WhiteSmoke,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Text = "Return to Sol"
+        };
+        _returnToSolButton.FlatAppearance.BorderColor = Color.FromArgb(70, 95, 140);
+
+        _localStarsListView = new ListView
+        {
+            Dock = DockStyle.Fill,
+            View = View.Details,
+            FullRowSelect = true,
+            MultiSelect = false,
+            HideSelection = false,
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Color.FromArgb(10, 14, 22),
+            ForeColor = Color.WhiteSmoke,
+            Font = new Font("Consolas", 8.75f)
+        };
+        _localStarsListView.Columns.Add("Star", 128);
+        _localStarsListView.Columns.Add("Spec", 48);
+        _localStarsListView.Columns.Add("Dist(ly)", 62, HorizontalAlignment.Right);
+        _localStarsListView.Columns.Add("Brg(°)", 54, HorizontalAlignment.Right);
+        _localStarsListView.Columns.Add("Path(°)", 56, HorizontalAlignment.Right);
+
+        _navPanel.Controls.Add(_localStarsListView);
+        _navPanel.Controls.Add(_returnToSolButton);
+        _navPanel.Controls.Add(_localStarsTitleLabel);
+        _navPanel.Controls.Add(_currentSystemDetailsLabel);
+        _navPanel.Controls.Add(_currentSystemHeaderLabel);
+
         PopulateDatasetSelector();
 
         _topBar.Controls.Add(_statusLabel);
@@ -176,6 +256,7 @@ public class MainForm : Form
         _topBar.Controls.Add(_resetViewButton);
 
         Controls.Add(_viewport);
+        Controls.Add(_navPanel);
         Controls.Add(_topBar);
 
         Shown += (_, _) =>
@@ -183,6 +264,7 @@ public class MainForm : Form
             Star? initial = GetInitialStar();
             if (initial is not null)
             {
+                SetCurrentStar(initial);
                 _viewport.PlayIntroAnimation(initial);
             }
             _viewport.Focus();
@@ -191,6 +273,52 @@ public class MainForm : Form
 
     private Star? GetInitialStar() =>
         _starCollection.FindById(0) ?? _starCollection.Stars.FirstOrDefault();
+
+    private void SetCurrentStar(Star star)
+    {
+        _currentStar = star;
+        _viewport.CurrentStar = star;
+        _currentSystemHeaderLabel.Text = $"Current: {star.DisplayName}";
+        string spec = string.IsNullOrWhiteSpace(star.SpectralClass) ? "?" : star.SpectralClass;
+        _currentSystemDetailsLabel.Text =
+            $"Spec: {spec} | AbsMag: {star.AbsoluteMagnitude:F2}\n" +
+            $"Sol Dist: {star.DistanceLightYears:F2} ly";
+        RefreshLocalStarsList();
+    }
+
+    private void RefreshLocalStarsList()
+    {
+        _localStarsListView.BeginUpdate();
+        _localStarsListView.Items.Clear();
+
+        if (_currentStar is not null)
+        {
+            IReadOnlyList<LocalStarRoute> routes = NavigationMath.GetNearestRoutes(
+                _starCollection,
+                _currentStar,
+                count: 8,
+                properNamesOnly: _properNamesOnlyCheckBox.Checked);
+
+            foreach (LocalStarRoute route in routes)
+            {
+                string spec = string.IsNullOrWhiteSpace(route.Destination.SpectralClass)
+                    ? "?"
+                    : route.Destination.SpectralClass;
+                var item = new ListViewItem(route.Destination.DisplayName)
+                {
+                    Tag = route,
+                    ForeColor = SpectralColorMapper.GetBaseColor(route.Destination)
+                };
+                item.SubItems.Add(spec);
+                item.SubItems.Add($"{route.DistanceLightYears:F2}");
+                item.SubItems.Add($"{route.BearingDegrees:F1}°");
+                item.SubItems.Add($"{route.PathDegrees:+0.0;-0.0;0.0}°");
+                _localStarsListView.Items.Add(item);
+            }
+        }
+
+        _localStarsListView.EndUpdate();
+    }
 
     /// <inheritdoc />
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -269,10 +397,13 @@ public class MainForm : Form
         Star? initial = GetInitialStar();
         if (initial is not null)
         {
+            SetCurrentStar(initial);
             _viewport.PlayIntroAnimation(initial);
         }
         else
         {
+            _currentStar = null;
+            RefreshLocalStarsList();
             _viewport.Invalidate();
         }
         UpdateStatusLabel();

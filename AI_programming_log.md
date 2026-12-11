@@ -909,4 +909,64 @@ public sealed class SpaceDustField
 2. **Edge-Fade Alpha Guard:** Without fading alpha near `±HalfExtent`, wrapping particles from back to front causes visible "popping" at the edges of the screen. Multiplying `edgeFade * depthFade` keeps transitions smooth.
 3. **True 3D Projected Streaks vs. 2D Screen-Space Rain:** Projecting both `offset` and `offset + streakTailWorld` creates perspective-accurate radial streaks radiating from the flight vanishing point instead of flat 2D lines.
 4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
+
+---
+
+### Commit 3 — Local Stars Navigation List (`NavigationMath.cs` & Side Panel)
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature3-3d_movement`
+
+#### Prompt 13 — Compute Local Stars with Distance, Bearing, and Path Angles
+> Create `NavigationMath.cs` to compute the 8 nearest navigable local stars around the current star with distance in light-years, equatorial bearing in degrees (`0°–360°`), and vertical path angle in degrees (`-90°–+90°`), and display them in a docked navigation side panel in `MainForm.cs`.
+
+#### Generated Code (`NavigationMath.cs`)
+```csharp
+public sealed record LocalStarRoute(
+    Star Destination,
+    double DistanceLightYears,
+    double BearingDegrees,
+    double PathDegrees);
+
+public static class NavigationMath
+{
+    private const double RadiansToDegrees = 180.0 / Math.PI;
+
+    public static LocalStarRoute CalculateRoute(Star origin, Star destination)
+    {
+        double dx = (destination.X - origin.X) * Star.ParsecsToLightYears;
+        double dy = (destination.Y - origin.Y) * Star.ParsecsToLightYears;
+        double dz = (destination.Z - origin.Z) * Star.ParsecsToLightYears;
+
+        double planarDistance = Math.Sqrt(dx * dx + dy * dy);
+        double distanceLy = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+
+        double bearing = planarDistance > 1e-9 ? Math.Atan2(dy, dx) * RadiansToDegrees : 0.0;
+        if (bearing < 0.0) bearing += 360.0;
+
+        double path = distanceLy > 1e-9 ? Math.Atan2(dz, planarDistance) * RadiansToDegrees : 0.0;
+        return new LocalStarRoute(destination, distanceLy, bearing, path);
+    }
+
+    public static IReadOnlyList<LocalStarRoute> GetNearestRoutes(
+        StarCollection collection, Star origin, int count = 8, bool properNamesOnly = false)
+    {
+        int clampedCount = Math.Clamp(count, 1, 25);
+        Vector3 originPos = origin.PositionLightYears;
+
+        return collection.GetStars(properNamesOnly)
+            .Where(s => s.Id != origin.Id)
+            .OrderBy(s => Vector3.DistanceSquared(originPos, s.PositionLightYears))
+            .Take(clampedCount)
+            .Select(s => CalculateRoute(origin, s))
+            .ToList();
+    }
+}
+```
+
+#### Engineering Critique & Decisions
+1. **`double` Precision in `NavigationMath` vs. `float` `Vector3`:** Although `GetNearestRoutes` uses `Vector3.DistanceSquared` for fast nearest-neighbor sorting, `CalculateRoute` computes `dx`, `dy`, `dz`, `Atan2`, and `Sqrt` from the raw `double` parsec coordinates to avoid single-precision rounding errors in bearings and distances.
+2. **Co-located Zero-Planar-Distance Guard:** Checking `planarDistance > 1e-9` prevents `Atan2(0, 0)` ambiguity for stars directly along the polar Z axis or coincident coordinates.
+3. **WinForms Dock Order with Right Panel:** Added `_viewport` (`DockStyle.Fill`) before `_navPanel` (`DockStyle.Right`) and `_topBar` (`DockStyle.Top`) so the 3D viewport occupies only the remaining client area cleanly without overlapping the side panel.
+4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
 3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.
