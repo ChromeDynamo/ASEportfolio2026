@@ -1187,4 +1187,20 @@ public static double? EstimateTemperatureKelvin(double? colorIndex)
 3. **Zero-LINQ Label Selection & Cached `MeasureString` Sizes:** Replaced per-frame LINQ sorting over 10,306 stars with pre-filtered `_labelCandidateBuffer` and cached `(Normal, Bold)` `SizeF` measurements in `_labelSizeCache` per star ID, eliminating repeated GDI+ `MeasureString` layout calls.
 4. **Live FPS Telemetry:** Added smoothed frame-rate (`FPS`) readout to the HUD overlay.
 5. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded (**0 warnings, 0 errors**) and `StarChart3D.Tests` passed **32 / 32**.
+
+---
+
+### Commit 6 — Upgraded 3D Starfighter Mesh, Animations, and VFX (`SpaceshipModel3D.cs`, `SpaceshipFlightController.cs`)
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 20 — Upgrade 3D Spaceship Mesh with Animations, Wingtip Strobes, and Exhaust VFX
+> Upgrade `SpaceshipModel3D.cs` to a 19-vertex / 34-face starfighter with tinted cockpit canopy, angled dorsal tail fins, pulsing port/starboard wingtip strobes, flickering multi-core plasma afterburners, and a fixed-size 3D exhaust trail particle buffer; add chase-camera bank lag and boost FOV stretch in `SpaceshipFlightController.cs`.
+
+#### Engineering Critique & Decisions
+1. **Fixed-Size Ring Buffer vs. `List<Particle>` Churn:** Using a preallocated `TrailParticle[64]` ring buffer (`_trailHead = (_trailHead + 1) % MaxTrailParticles`) eliminates heap allocations and `RemoveAt` shifts during high-speed afterburner flight.
+2. **Cached GDI+ Pens/Brushes in `SpaceshipModel3D`:** Moved polygon fill brushes, edge pens, and thruster plume pens out of `Render` into cached fields disposed via `DisposeResources()`.
+3. **Dynamic FOV & Chase Lag Feedback:** Smoothly widening `Camera.FieldOfViewDegrees` from `60°` to `69°` and banking the chase-camera up vector during turns provides clear visual speed/turning feedback without jarring jumps.
+4. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded (**0 warnings, 0 errors**) and `StarChart3D.Tests` passed **32 / 32**.
 3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.

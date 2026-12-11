@@ -274,6 +274,7 @@ public sealed class StarViewportPanel : Panel
             else
             {
                 _shipController.Disengage(Camera);
+                _shipModel.ClearVfx();
                 UpdateTimerActivity();
             }
 
@@ -578,7 +579,7 @@ public sealed class StarViewportPanel : Panel
 
         if (_shipController.IsActive)
         {
-            _shipModel.Render(g, _shipController, Camera, Width, Height);
+            _shipModel.Render(g, _shipController, Camera, Width, Height, (float)_frameClock.Elapsed.TotalSeconds);
             DrawFlightHud(g);
         }
 
@@ -622,6 +623,7 @@ public sealed class StarViewportPanel : Panel
             _routePen.Dispose();
             _routeNodePen.Dispose();
             _sectorGrid.DisposeResources();
+            _shipModel.DisposeResources();
         }
         base.Dispose(disposing);
     }
@@ -656,10 +658,12 @@ public sealed class StarViewportPanel : Panel
         if (_shipController.IsActive)
         {
             _shipController.Update(deltaSeconds, _pressedKeys, Camera);
+            _shipModel.UpdateVfx(deltaSeconds, _shipController);
             changed = true;
         }
         else
         {
+            _shipModel.UpdateVfx(deltaSeconds, _shipController);
             if (_animator.IsAnimating)
             {
                 bool arrived = _animator.Update(deltaSeconds, Camera);
