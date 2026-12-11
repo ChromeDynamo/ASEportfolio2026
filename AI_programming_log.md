@@ -743,4 +743,20 @@ private void OnInputTimerTick(object? sender, EventArgs e)
 #### Engineering Critique & Data Findings
 1. **Sentinel Filtering Verified on `starchart.csv`:** Inspecting the newly added files revealed that `starchart.csv` has 499 rows, of which 6 contain the `100000` parsec unknown-parallax sentinel, while `bigstarchart.csv` has 2,000 rows (88 proper-named, 1,912 unnamed) and `hyg_stars.csv` has 10,306 rows (461 proper-named, 9,845 unnamed). Because `StarCollection.TryParseStar` filters `dist >= 99999`, switching to `starchart.csv` cleanly loads 493 valid stars and reports `6 sentinel/invalid skipped` without rendering a distorted 100,000 pc shell.
 2. **Dropdown Keyboard Conflict Guard:** In `MainForm.ProcessCmdKey`, arrow keys are only intercepted for 3D camera scanning when `!_datasetComboBox.DroppedDown`, ensuring normal keyboard navigation inside the dropdown list when open.
+
+---
+
+### Code Review & Architecture Q&A (Features 1 & 2)
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature2-visualising-star-chart`
+
+#### Review Question 1 — *Why does `Camera3D` clamp `Pitch` instead of allowing full ±90° or 360° vertical rotation?*
+- **Explanation:** In `Camera3D`, the camera's horizontal `Right` axis is computed via `Vector3.Normalize(Vector3.Cross(Forward, Vector3.UnitZ))`. If `Pitch` reaches `±90°` (`±π/2` radians), `Forward` aligns directly with `Vector3.UnitZ` `(0, 0, ±1)`. The cross product of two parallel vectors is the zero vector `(0, 0, 0)`, and normalizing `(0, 0, 0)` produces `NaN` coordinates—causing all projected screen coordinates to break—while rotating past `±90°` would abruptly invert the horizon (gimbal flip). Clamping `Pitch` to `±1.48` radians (~`±85°`) guarantees `Right` and `Up` remain valid orthonormal basis vectors.
+
+#### Review Question 2 — *Why is `Vector3.DistanceSquared` used in `StarCollection.GetNearestStars` instead of `Vector3.Distance`?*
+- **Explanation:** `Vector3.Distance` computes `MathF.Sqrt(...)` for every star in the collection. Since `sqrt(x)` is strictly increasing for non-negative numbers, comparing squared distances produces the exact same nearest-star ordering across all 10,306 stars without executing 10,306 square-root calls per sort. Actual `Sqrt` distance in light-years only needs to be calculated for the small subset of returned stars.
+
+#### Review Question 3 — *UI Tweak Request: Switching Freely Between Multiple Datasets (`hyg_stars.csv`, `bigstarchart.csv`, `starchart.csv`)*
+- **Review & Change:** Requested a toolbar control to switch between all three star CSV files in `Data/` without restarting or editing code. Added `StarCollection.GetAvailableDatasetPaths()` and the `Dataset:` `ComboBox` in `MainForm.cs` (Commit 5), with `ProcessCmdKey` updated so dropdown arrow-key navigation is preserved when open and focus returns to `_viewport` after selection.
 3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.
