@@ -59,7 +59,8 @@ An interactive `.NET 10` 3D Star Chart & Elite-inspired Spaceflight Simulation b
   - `RoutePlanner.cs` — 3D spatial-hash-accelerated A* pathfinder computing optimal multi-hop routes within a configurable max jump range.
   - `SectorGridRenderer.cs` — 3D heliocentric equatorial sector grid (`10 / 25 / 50 / 100 ly` rings and cardinal RA axes).
   - `StarTelemetry.cs` — Computes derived solar luminosity ratio ($L/L_\odot$), Ballesteros effective surface temperature (K), and catalogue cross-references.
-  - `StarViewportPanel.cs` — Double-buffered 3D viewport integrating star projection, cached GDI+ overlays, star click-picking, dust, sector grid, 3D spaceship rendering, and flight HUD.
+  - `StarRenderCache.cs` — Precomputes light-year positions, resolved spectral colours, and label priority weights once per dataset load for high-FPS rendering.
+  - `StarViewportPanel.cs` — Double-buffered 3D viewport with two-tier GDI+ star rasterization, cached label sizes, live FPS HUD, star click-picking, dust, sector grid, 3D spaceship rendering, and route-contact auto-guidance.
   - `Data/*.csv` — Bundled HYG star datasets (`hyg_stars.csv` with 10,306 stars, `bigstarchart.csv` with 2,000 stars, and `starchart.csv` with 499 rows / 493 valid after filtering unknown-parallax sentinels), switchable at runtime via the toolbar selector.
 - `01Assignment1_AIprogramming_3DstarChart/StarChart3D.Tests/`
   - `Program.cs` — Self-contained 32-assertion verification suite covering CSV loading, catalogue naming, spectral colours, 3D camera clamping, navigation math, A* route planning, 6-DOF flight, and telemetry.

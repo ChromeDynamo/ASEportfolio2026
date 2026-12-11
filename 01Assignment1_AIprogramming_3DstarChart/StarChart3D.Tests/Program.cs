@@ -23,6 +23,7 @@ internal static class Program
         TestNavigationMathAndDustWrap();
         TestRoutePlannerMultiHop();
         TestSpaceshipFlightAndTelemetry();
+        TestRenderCacheAndRouteContact();
 
         Console.WriteLine();
         Console.WriteLine($"Summary: {_passed} passed, {_failed} failed.");
@@ -133,6 +134,29 @@ internal static class Program
         AssertNear(1.0, StarTelemetry.EstimateLuminositySolar(sol.AbsoluteMagnitude), 0.1, "Sol luminosity ~1.0 L☉.");
         double? solTemp = StarTelemetry.EstimateTemperatureKelvin(sol.ColorIndex);
         AssertTrue(solTemp is > 5400 and < 6100, "Sol estimated temperature is ~5720 K.");
+    }
+
+    private static void TestRenderCacheAndRouteContact()
+    {
+        var hyg = StarCollection.LoadDefault();
+        var cache = new StarRenderCache();
+        cache.Rebuild(hyg);
+        AssertEqual(10306, cache.GetEntries(false).Length, "StarRenderCache caches all 10,306 stars.");
+        AssertEqual(461, cache.GetEntries(true).Length, "StarRenderCache filters 461 proper-named stars.");
+
+        Star sol = hyg.FindById(0)!;
+        Star vega = hyg.FindByName("Vega")!;
+        PlannedRouteResult route = RoutePlanner.FindRoute(hyg.Stars, sol, vega, 10.0)!;
+        Vector3 midpointOnLeg = Vector3.Lerp(route.Waypoints[0].PositionLightYears, route.Waypoints[1].PositionLightYears, 0.5f);
+
+        bool contact = RoutePlanner.TryFindContactWaypoint(route.Waypoints, midpointOnLeg + new Vector3(0.5f, 0f, 0f), 2.5f, out int nextWp, out float distToLeg);
+        AssertTrue(contact && nextWp == 1 && distToLeg < 1.0f, "RoutePlanner detects route contact within 2.5 ly and targets waypoint #1.");
+
+        bool farMiss = RoutePlanner.TryFindContactWaypoint(route.Waypoints, midpointOnLeg + new Vector3(50f, 50f, 50f), 2.5f, out _, out _);
+        AssertTrue(!farMiss, "RoutePlanner ignores spaceship positions outside capture radius.");
+
+        float wrapped = StarFlightAnimator.WrapAngleRadians(3.1f - (-3.1f));
+        AssertTrue(Math.Abs(wrapped) < 0.2f, "StarFlightAnimator wraps yaw delta across ±π along shortest arc.");
     }
 
     private static void AssertTrue(bool condition, string label)

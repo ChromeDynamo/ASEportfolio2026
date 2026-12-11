@@ -1,10 +1,18 @@
 namespace StarChart3D;
 
 /// <summary>
-/// Main window for the 3D Star Chart and Space Simulation application.
+/// Main window for the 3D Star Chart and Space Simulation application, featuring a dark aerospace
+/// command bar, owner-drawn local navigation list, stellar telemetry card, A* route planner, and 3D viewport.
 /// </summary>
 public class MainForm : Form
 {
+    private static readonly Color BgDeep = Color.FromArgb(7, 10, 18);
+    private static readonly Color BgPanel = Color.FromArgb(13, 18, 30);
+    private static readonly Color BgCard = Color.FromArgb(18, 26, 42);
+    private static readonly Color BorderSubtle = Color.FromArgb(38, 54, 84);
+    private static readonly Color AccentCyan = Color.FromArgb(115, 220, 255);
+    private static readonly Color AccentGold = Color.FromArgb(255, 212, 110);
+
     private readonly StarCollection _starCollection;
     private readonly Panel _topBar;
     private readonly Label _statusLabel;
@@ -17,12 +25,14 @@ public class MainForm : Form
     private readonly CheckBox _flightModeCheckBox;
     private readonly Button _replayIntroButton;
     private readonly Button _resetViewButton;
+
     private readonly Panel _navPanel;
+    private readonly Panel _telemetryCard;
     private readonly Label _currentSystemHeaderLabel;
     private readonly Label _currentSystemDetailsLabel;
     private readonly Label _localStarsTitleLabel;
     private readonly ListView _localStarsListView;
-    private readonly Panel _routePlannerPanel;
+    private readonly Panel _routePlannerCard;
     private readonly TextBox _searchTextBox;
     private readonly NumericUpDown _jumpRangeInput;
     private readonly Button _planRouteButton;
@@ -31,6 +41,7 @@ public class MainForm : Form
     private readonly Label _routeStatusLabel;
     private readonly Button _returnToSolButton;
     private readonly StarViewportPanel _viewport;
+
     private readonly Queue<Star> _autopilotQueue = new();
     private Star? _currentStar;
     private string _activeDatasetName = "hyg_stars.csv";
@@ -40,10 +51,10 @@ public class MainForm : Form
     /// </summary>
     public MainForm()
     {
-        Text = "3D Star Chart - ASE Component 1";
-        Size = new Size(1380, 820);
-        MinimumSize = new Size(1060, 620);
-        BackColor = Color.FromArgb(6, 8, 16);
+        Text = "3D Star Chart & Astrogation Suite — ASE Component 1";
+        Size = new Size(1420, 840);
+        MinimumSize = new Size(1100, 650);
+        BackColor = BgDeep;
         ForeColor = Color.White;
         StartPosition = FormStartPosition.CenterScreen;
         KeyPreview = true;
@@ -55,70 +66,43 @@ public class MainForm : Form
             Dock = DockStyle.Fill,
             StarCollection = _starCollection
         };
-        _viewport.FlightArrived += (_, arrivedStar) =>
-        {
-            SetCurrentStar(arrivedStar);
-            AdvanceAutopilotQueue();
-        };
-        _viewport.RouteGuidanceStatusChanged += (_, message) =>
-        {
-            _routeStatusLabel.Text = message;
-        };
-        _viewport.FlightModeChanged += (_, active) =>
-        {
-            if (_flightModeCheckBox is not null && _flightModeCheckBox.Checked != active)
-            {
-                _flightModeCheckBox.Checked = active;
-            }
-        };
 
         _topBar = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 42,
-            Padding = new Padding(12, 6, 12, 6),
-            BackColor = Color.FromArgb(18, 22, 32)
+            Height = 46,
+            Padding = new Padding(12, 8, 12, 8),
+            BackColor = BgPanel
+        };
+        _topBar.Paint += (_, e) =>
+        {
+            using var pen = new Pen(BorderSubtle);
+            e.Graphics.DrawLine(pen, 0, _topBar.Height - 1, _topBar.Width, _topBar.Height - 1);
         };
 
         _statusLabel = new Label
         {
             Dock = DockStyle.Left,
             AutoSize = true,
-            Padding = new Padding(0, 5, 16, 0),
-            ForeColor = Color.LightSteelBlue,
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Regular)
+            Padding = new Padding(0, 5, 14, 0),
+            ForeColor = Color.FromArgb(175, 200, 232),
+            Font = new Font("Segoe UI", 9.25f, FontStyle.Regular)
         };
 
-        _resetViewButton = new Button
-        {
-            Dock = DockStyle.Right,
-            Width = 104,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(34, 42, 62),
-            ForeColor = Color.WhiteSmoke,
-            Font = new Font("Segoe UI", 9f),
-            Text = "Reset View (R)"
-        };
-        _resetViewButton.FlatAppearance.BorderColor = Color.FromArgb(70, 90, 130);
+        _resetViewButton = CreateCommandButton("Reset (R)", 86, Color.FromArgb(28, 38, 58), BorderSubtle);
+        _resetViewButton.Dock = DockStyle.Right;
         _resetViewButton.Click += (_, _) =>
         {
+            _autopilotQueue.Clear();
             _viewport.ResetCamera();
             _viewport.Focus();
         };
 
-        _replayIntroButton = new Button
-        {
-            Dock = DockStyle.Right,
-            Width = 96,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(34, 42, 62),
-            ForeColor = Color.WhiteSmoke,
-            Font = new Font("Segoe UI", 9f),
-            Text = "Replay Intro"
-        };
-        _replayIntroButton.FlatAppearance.BorderColor = Color.FromArgb(70, 90, 130);
+        _replayIntroButton = CreateCommandButton("Intro", 64, Color.FromArgb(28, 38, 58), BorderSubtle);
+        _replayIntroButton.Dock = DockStyle.Right;
         _replayIntroButton.Click += (_, _) =>
         {
+            _autopilotQueue.Clear();
             Star? initial = GetInitialStar();
             if (initial is not null)
             {
@@ -127,98 +111,58 @@ public class MainForm : Form
             _viewport.Focus();
         };
 
-        _showNamesCheckBox = new CheckBox
-        {
-            Dock = DockStyle.Right,
-            AutoSize = true,
-            Checked = true,
-            Padding = new Padding(8, 4, 8, 0),
-            ForeColor = Color.WhiteSmoke,
-            Font = new Font("Segoe UI", 9.5f),
-            Text = "Star Names"
-        };
-        _showNamesCheckBox.CheckedChanged += (_, _) =>
-        {
-            _viewport.ShowStarNames = _showNamesCheckBox.Checked;
-            _viewport.Focus();
-        };
-
-        _showDustCheckBox = new CheckBox
-        {
-            Dock = DockStyle.Right,
-            AutoSize = true,
-            Checked = true,
-            Padding = new Padding(8, 4, 8, 0),
-            ForeColor = Color.WhiteSmoke,
-            Font = new Font("Segoe UI", 9.5f),
-            Text = "Space Dust"
-        };
-        _showDustCheckBox.CheckedChanged += (_, _) =>
-        {
-            _viewport.ShowSpaceDust = _showDustCheckBox.Checked;
-            _viewport.Focus();
-        };
-
-        _showGridCheckBox = new CheckBox
-        {
-            Dock = DockStyle.Right,
-            AutoSize = true,
-            Checked = true,
-            Padding = new Padding(8, 4, 8, 0),
-            ForeColor = Color.WhiteSmoke,
-            Font = new Font("Segoe UI", 9.5f),
-            Text = "Grid (G)"
-        };
-        _showGridCheckBox.CheckedChanged += (_, _) =>
-        {
-            _viewport.ShowSectorGrid = _showGridCheckBox.Checked;
-            _viewport.Focus();
-        };
-
         _flightModeCheckBox = new CheckBox
         {
             Dock = DockStyle.Right,
             Appearance = Appearance.Button,
-            Width = 108,
+            Width = 112,
             FlatStyle = FlatStyle.Flat,
             TextAlign = ContentAlignment.MiddleCenter,
-            BackColor = Color.FromArgb(30, 48, 74),
-            ForeColor = Color.Cyan,
+            BackColor = Color.FromArgb(20, 48, 72),
+            ForeColor = AccentCyan,
             Font = new Font("Segoe UI", 9f, FontStyle.Bold),
             Text = "Flight Mode (F)"
         };
-        _flightModeCheckBox.FlatAppearance.BorderColor = Color.FromArgb(80, 140, 200);
-        _flightModeCheckBox.FlatAppearance.CheckedBackColor = Color.FromArgb(20, 110, 145);
+        _flightModeCheckBox.FlatAppearance.BorderColor = Color.FromArgb(65, 145, 205);
+        _flightModeCheckBox.FlatAppearance.CheckedBackColor = Color.FromArgb(22, 115, 150);
         _flightModeCheckBox.CheckedChanged += (_, _) =>
         {
             _viewport.FlightMode = _flightModeCheckBox.Checked;
             _viewport.Focus();
         };
 
-        _properNamesOnlyCheckBox = new CheckBox
+        _showGridCheckBox = CreateTopToggle("Grid (G)", true, checkedState =>
         {
-            Dock = DockStyle.Right,
-            AutoSize = true,
-            Checked = false,
-            Padding = new Padding(8, 4, 8, 0),
-            ForeColor = Color.WhiteSmoke,
-            Font = new Font("Segoe UI", 9.5f),
-            Text = "Proper Names Only"
-        };
-        _properNamesOnlyCheckBox.CheckedChanged += (_, _) =>
+            _viewport.ShowSectorGrid = checkedState;
+            _viewport.Focus();
+        });
+
+        _showDustCheckBox = CreateTopToggle("Dust", true, checkedState =>
         {
-            _viewport.ProperNamesOnly = _properNamesOnlyCheckBox.Checked;
+            _viewport.ShowSpaceDust = checkedState;
+            _viewport.Focus();
+        });
+
+        _showNamesCheckBox = CreateTopToggle("Names", true, checkedState =>
+        {
+            _viewport.ShowStarNames = checkedState;
+            _viewport.Focus();
+        });
+
+        _properNamesOnlyCheckBox = CreateTopToggle("Proper Only", false, checkedState =>
+        {
+            _viewport.ProperNamesOnly = checkedState;
             UpdateStatusLabel();
             RefreshLocalStarsList();
             _viewport.Focus();
-        };
+        });
 
         _datasetComboBox = new ComboBox
         {
             Dock = DockStyle.Right,
-            Width = 140,
+            Width = 134,
             DropDownStyle = ComboBoxStyle.DropDownList,
-            BackColor = Color.FromArgb(28, 34, 50),
+            BackColor = BgCard,
             ForeColor = Color.WhiteSmoke,
             FlatStyle = FlatStyle.Flat,
             Font = new Font("Segoe UI", 9f)
@@ -228,161 +172,144 @@ public class MainForm : Form
         {
             Dock = DockStyle.Right,
             AutoSize = true,
-            Padding = new Padding(10, 5, 4, 0),
-            ForeColor = Color.LightSteelBlue,
-            Font = new Font("Segoe UI", 9.5f),
-            Text = "Dataset:"
+            Padding = new Padding(8, 5, 4, 0),
+            ForeColor = AccentCyan,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Text = "Chart:"
         };
 
         _navPanel = new Panel
         {
             Dock = DockStyle.Right,
-            Width = 360,
+            Width = 384,
             Padding = new Padding(10),
-            BackColor = Color.FromArgb(14, 18, 28)
+            BackColor = BgPanel
+        };
+        _navPanel.Paint += (_, e) =>
+        {
+            using var pen = new Pen(BorderSubtle);
+            e.Graphics.DrawLine(pen, 0, 0, 0, _navPanel.Height);
+        };
+
+        _telemetryCard = CreateCardPanel(DockStyle.Top, 94);
+        _telemetryCard.Padding = new Padding(10, 8, 10, 8);
+
+        var telemetryTag = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 14,
+            ForeColor = Color.FromArgb(120, 155, 200),
+            Font = new Font("Segoe UI", 7.25f, FontStyle.Bold),
+            Text = "ACTIVE STAR SYSTEM"
         };
 
         _currentSystemHeaderLabel = new Label
         {
             Dock = DockStyle.Top,
             Height = 24,
-            ForeColor = Color.FromArgb(140, 210, 255),
-            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-            Text = "Current System: -"
+            ForeColor = AccentGold,
+            Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
+            Text = "Sol"
         };
 
         _currentSystemDetailsLabel = new Label
         {
-            Dock = DockStyle.Top,
-            Height = 56,
-            ForeColor = Color.LightSteelBlue,
+            Dock = DockStyle.Fill,
+            ForeColor = Color.FromArgb(195, 214, 238),
             Font = new Font("Consolas", 8.25f),
-            Text = "Spectral: - | Temp: - | Lum: -"
+            Text = "Spec: - | Temp: - | Lum: -"
         };
+
+        _telemetryCard.Controls.Add(_currentSystemDetailsLabel);
+        _telemetryCard.Controls.Add(_currentSystemHeaderLabel);
+        _telemetryCard.Controls.Add(telemetryTag);
 
         _localStarsTitleLabel = new Label
         {
             Dock = DockStyle.Top,
-            Height = 26,
-            Padding = new Padding(0, 6, 0, 0),
-            ForeColor = Color.WhiteSmoke,
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-            Text = "Local Stars (8 Nearest)"
+            Height = 28,
+            Padding = new Padding(2, 8, 0, 0),
+            ForeColor = AccentCyan,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Text = "LOCAL STARS (8 NEAREST — CLICK TO FLY)"
         };
 
-        _returnToSolButton = new Button
-        {
-            Dock = DockStyle.Bottom,
-            Height = 34,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(34, 44, 68),
-            ForeColor = Color.WhiteSmoke,
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            Text = "Return to Sol"
-        };
-        _returnToSolButton.FlatAppearance.BorderColor = Color.FromArgb(70, 95, 140);
+        _returnToSolButton = CreateCommandButton("Return to Sol", 34, Color.FromArgb(26, 44, 72), Color.FromArgb(65, 105, 165));
+        _returnToSolButton.Dock = DockStyle.Bottom;
+        _returnToSolButton.Font = new Font("Segoe UI", 9.25f, FontStyle.Bold);
         _returnToSolButton.Click += (_, _) =>
         {
             _autopilotQueue.Clear();
             Star? sol = GetInitialStar();
             if (sol is not null)
             {
-                _viewport.FlyToStar(sol);
+                _viewport.FlyToStar(sol, alignCameraToCorridor: true);
             }
             _viewport.Focus();
         };
 
-        _routePlannerPanel = new Panel
-        {
-            Dock = DockStyle.Bottom,
-            Height = 148,
-            Padding = new Padding(0, 8, 0, 8),
-            BackColor = Color.FromArgb(14, 18, 28)
-        };
+        _routePlannerCard = CreateCardPanel(DockStyle.Bottom, 162);
+        _routePlannerCard.Padding = new Padding(10, 8, 10, 8);
 
         var plannerHeader = new Label
         {
-            Location = new Point(0, 6),
-            Size = new Size(340, 20),
-            ForeColor = Color.FromArgb(255, 215, 110),
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-            Text = "A* Jump Route Planner"
+            Location = new Point(10, 8),
+            Size = new Size(340, 18),
+            ForeColor = AccentGold,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Text = "A* JUMP ROUTE PLANNER & AUTO-PILOT"
         };
 
         _searchTextBox = new TextBox
         {
-            Location = new Point(0, 30),
-            Width = 216,
-            BackColor = Color.FromArgb(22, 28, 42),
+            Location = new Point(10, 32),
+            Width = 224,
+            BackColor = BgDeep,
             ForeColor = Color.WhiteSmoke,
             BorderStyle = BorderStyle.FixedSingle,
-            Font = new Font("Segoe UI", 9f),
-            PlaceholderText = "Star name (e.g. Sirius, Vega)",
+            Font = new Font("Segoe UI", 9.25f),
+            PlaceholderText = "Search star (e.g. Sirius, Vega)",
             AutoCompleteMode = AutoCompleteMode.SuggestAppend,
             AutoCompleteSource = AutoCompleteSource.CustomSource
         };
 
         var rangeLabel = new Label
         {
-            Location = new Point(222, 33),
+            Location = new Point(240, 35),
             Size = new Size(46, 20),
-            ForeColor = Color.LightSteelBlue,
+            ForeColor = Color.FromArgb(175, 200, 232),
             Font = new Font("Segoe UI", 8.5f),
             Text = "Max ly:"
         };
 
         _jumpRangeInput = new NumericUpDown
         {
-            Location = new Point(270, 30),
-            Width = 68,
+            Location = new Point(288, 32),
+            Width = 64,
             Minimum = 4,
             Maximum = 500,
             Value = 15,
             DecimalPlaces = 0,
-            BackColor = Color.FromArgb(22, 28, 42),
+            BackColor = BgDeep,
             ForeColor = Color.WhiteSmoke,
             BorderStyle = BorderStyle.FixedSingle,
-            Font = new Font("Segoe UI", 9f)
+            Font = new Font("Segoe UI", 9.25f)
         };
 
-        _planRouteButton = new Button
-        {
-            Location = new Point(0, 62),
-            Size = new Size(108, 30),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(38, 62, 94),
-            ForeColor = Color.WhiteSmoke,
-            Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
-            Text = "Plan Route"
-        };
-        _planRouteButton.FlatAppearance.BorderColor = Color.FromArgb(80, 120, 175);
+        _planRouteButton = CreateCommandButton("Plan Route", 110, Color.FromArgb(30, 62, 102), Color.FromArgb(75, 130, 195));
+        _planRouteButton.Location = new Point(10, 66);
+        _planRouteButton.Height = 30;
         _planRouteButton.Click += (_, _) => ExecutePlanRoute();
 
-        _autopilotButton = new Button
-        {
-            Location = new Point(115, 62),
-            Size = new Size(115, 30),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(30, 86, 78),
-            ForeColor = Color.WhiteSmoke,
-            Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
-            Text = "Auto-Pilot",
-            Enabled = false
-        };
-        _autopilotButton.FlatAppearance.BorderColor = Color.FromArgb(70, 150, 130);
+        _autopilotButton = CreateCommandButton("True Auto-Pilot", 122, Color.FromArgb(20, 88, 86), Color.FromArgb(60, 165, 155));
+        _autopilotButton.Location = new Point(126, 66);
+        _autopilotButton.Height = 30;
+        _autopilotButton.Enabled = false;
         _autopilotButton.Click += (_, _) => StartRouteAutopilot();
 
-        _clearRouteButton = new Button
-        {
-            Location = new Point(237, 62),
-            Size = new Size(101, 30),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(40, 44, 58),
-            ForeColor = Color.LightGray,
-            Font = new Font("Segoe UI", 8.75f),
-            Text = "Clear"
-        };
-        _clearRouteButton.FlatAppearance.BorderColor = Color.FromArgb(75, 85, 110);
+        _clearRouteButton = CreateCommandButton("Clear", 98, Color.FromArgb(34, 40, 56), BorderSubtle);
+        _clearRouteButton.Location = new Point(254, 66);
+        _clearRouteButton.Height = 30;
         _clearRouteButton.Click += (_, _) =>
         {
             ClearPlannedRoute();
@@ -391,45 +318,51 @@ public class MainForm : Form
 
         _routeStatusLabel = new Label
         {
-            Location = new Point(0, 98),
-            Size = new Size(340, 44),
-            ForeColor = Color.LightSteelBlue,
+            Location = new Point(10, 104),
+            Size = new Size(342, 48),
+            ForeColor = Color.FromArgb(180, 208, 238),
             Font = new Font("Consolas", 8.25f),
             Text = "Enter a destination star and jump range."
         };
 
-        _routePlannerPanel.Controls.Add(plannerHeader);
-        _routePlannerPanel.Controls.Add(_searchTextBox);
-        _routePlannerPanel.Controls.Add(rangeLabel);
-        _routePlannerPanel.Controls.Add(_jumpRangeInput);
-        _routePlannerPanel.Controls.Add(_planRouteButton);
-        _routePlannerPanel.Controls.Add(_autopilotButton);
-        _routePlannerPanel.Controls.Add(_clearRouteButton);
-        _routePlannerPanel.Controls.Add(_routeStatusLabel);
+        _routePlannerCard.Controls.Add(plannerHeader);
+        _routePlannerCard.Controls.Add(_searchTextBox);
+        _routePlannerCard.Controls.Add(rangeLabel);
+        _routePlannerCard.Controls.Add(_jumpRangeInput);
+        _routePlannerCard.Controls.Add(_planRouteButton);
+        _routePlannerCard.Controls.Add(_autopilotButton);
+        _routePlannerCard.Controls.Add(_clearRouteButton);
+        _routePlannerCard.Controls.Add(_routeStatusLabel);
 
         _localStarsListView = new ListView
         {
             Dock = DockStyle.Fill,
             View = View.Details,
+            OwnerDraw = true,
+            HeaderStyle = ColumnHeaderStyle.Nonclickable,
             FullRowSelect = true,
             MultiSelect = false,
             HideSelection = false,
             BorderStyle = BorderStyle.FixedSingle,
-            BackColor = Color.FromArgb(10, 14, 22),
+            BackColor = BgDeep,
             ForeColor = Color.WhiteSmoke,
             Font = new Font("Consolas", 8.75f)
         };
-        _localStarsListView.Columns.Add("Star", 128);
-        _localStarsListView.Columns.Add("Spec", 48);
+        _localStarsListView.Columns.Add("Star", 136);
+        _localStarsListView.Columns.Add("Spec", 50);
         _localStarsListView.Columns.Add("Dist(ly)", 62, HorizontalAlignment.Right);
         _localStarsListView.Columns.Add("Brg(°)", 54, HorizontalAlignment.Right);
         _localStarsListView.Columns.Add("Path(°)", 56, HorizontalAlignment.Right);
+
+        ConfigureOwnerDrawListView(_localStarsListView);
+
         _localStarsListView.MouseClick += (_, e) =>
         {
             ListViewHitTestInfo hit = _localStarsListView.HitTest(e.Location);
             if (hit.Item?.Tag is LocalStarRoute route)
             {
-                _viewport.FlyToStar(route.Destination);
+                _autopilotQueue.Clear();
+                _viewport.FlyToStar(route.Destination, alignCameraToCorridor: true);
                 _viewport.Focus();
             }
         };
@@ -438,17 +371,35 @@ public class MainForm : Form
             if (_localStarsListView.SelectedItems.Count > 0 &&
                 _localStarsListView.SelectedItems[0].Tag is LocalStarRoute route)
             {
-                _viewport.FlyToStar(route.Destination);
+                _autopilotQueue.Clear();
+                _viewport.FlyToStar(route.Destination, alignCameraToCorridor: true);
                 _viewport.Focus();
             }
         };
 
+        // Wire viewport events after UI controls are instantiated so nullable guarantees hold cleanly.
+        _viewport.FlightArrived += (_, arrivedStar) =>
+        {
+            SetCurrentStar(arrivedStar);
+            AdvanceAutopilotQueue();
+        };
+        _viewport.FlightModeChanged += (_, active) =>
+        {
+            if (_flightModeCheckBox.Checked != active)
+            {
+                _flightModeCheckBox.Checked = active;
+            }
+        };
+        _viewport.RouteGuidanceStatusChanged += (_, message) =>
+        {
+            _routeStatusLabel.Text = message;
+        };
+
         _navPanel.Controls.Add(_localStarsListView);
-        _navPanel.Controls.Add(_routePlannerPanel);
+        _navPanel.Controls.Add(_routePlannerCard);
         _navPanel.Controls.Add(_returnToSolButton);
         _navPanel.Controls.Add(_localStarsTitleLabel);
-        _navPanel.Controls.Add(_currentSystemDetailsLabel);
-        _navPanel.Controls.Add(_currentSystemHeaderLabel);
+        _navPanel.Controls.Add(_telemetryCard);
 
         PopulateDatasetSelector();
 
@@ -477,52 +428,6 @@ public class MainForm : Form
             }
             _viewport.Focus();
         };
-    }
-
-    private Star? GetInitialStar() =>
-        _starCollection.FindById(0) ?? _starCollection.Stars.FirstOrDefault();
-
-    private void SetCurrentStar(Star star)
-    {
-        _currentStar = star;
-        _viewport.CurrentStar = star;
-        _currentSystemHeaderLabel.Text = $"Current: {star.DisplayName}";
-        _currentSystemDetailsLabel.Text = StarTelemetry.FormatSummary(star);
-        RefreshLocalStarsList();
-    }
-
-    private void RefreshLocalStarsList()
-    {
-        _localStarsListView.BeginUpdate();
-        _localStarsListView.Items.Clear();
-
-        if (_currentStar is not null)
-        {
-            IReadOnlyList<LocalStarRoute> routes = NavigationMath.GetNearestRoutes(
-                _starCollection,
-                _currentStar,
-                count: 8,
-                properNamesOnly: _properNamesOnlyCheckBox.Checked);
-
-            foreach (LocalStarRoute route in routes)
-            {
-                string spec = string.IsNullOrWhiteSpace(route.Destination.SpectralClass)
-                    ? "?"
-                    : route.Destination.SpectralClass;
-                var item = new ListViewItem(route.Destination.DisplayName)
-                {
-                    Tag = route,
-                    ForeColor = SpectralColorMapper.GetBaseColor(route.Destination)
-                };
-                item.SubItems.Add(spec);
-                item.SubItems.Add($"{route.DistanceLightYears:F2}");
-                item.SubItems.Add($"{route.BearingDegrees:F1}°");
-                item.SubItems.Add($"{route.PathDegrees:+0.0;-0.0;0.0}°");
-                _localStarsListView.Items.Add(item);
-            }
-        }
-
-        _localStarsListView.EndUpdate();
     }
 
     /// <inheritdoc />
@@ -585,8 +490,150 @@ public class MainForm : Form
         base.OnKeyUp(e);
     }
 
+    private static Panel CreateCardPanel(DockStyle dock, int height)
+    {
+        var panel = new Panel
+        {
+            Dock = dock,
+            Height = height,
+            BackColor = BgCard,
+            Margin = new Padding(0, 0, 0, 8)
+        };
+        panel.Paint += (_, e) =>
+        {
+            using var pen = new Pen(BorderSubtle);
+            e.Graphics.DrawRectangle(pen, 0, 0, panel.Width - 1, panel.Height - 1);
+        };
+        return panel;
+    }
+
+    private static Button CreateCommandButton(string text, int widthOrHeight, Color backColor, Color borderColor)
+    {
+        var btn = new Button
+        {
+            Width = widthOrHeight,
+            Height = widthOrHeight,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = backColor,
+            ForeColor = Color.WhiteSmoke,
+            Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
+            Text = text,
+            Cursor = Cursors.Hand
+        };
+        btn.FlatAppearance.BorderColor = borderColor;
+        btn.FlatAppearance.MouseOverBackColor = Color.FromArgb(
+            Math.Min(255, backColor.R + 18),
+            Math.Min(255, backColor.G + 22),
+            Math.Min(255, backColor.B + 28));
+        return btn;
+    }
+
+    private static CheckBox CreateTopToggle(string text, bool initialState, Action<bool> onToggle)
+    {
+        var cb = new CheckBox
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            Checked = initialState,
+            Padding = new Padding(6, 4, 6, 0),
+            ForeColor = Color.WhiteSmoke,
+            Font = new Font("Segoe UI", 9f),
+            Text = text
+        };
+        cb.CheckedChanged += (_, _) => onToggle(cb.Checked);
+        return cb;
+    }
+
+    private static void ConfigureOwnerDrawListView(ListView listView)
+    {
+        listView.DrawColumnHeader += (_, e) =>
+        {
+            using var bgBrush = new SolidBrush(BgCard);
+            using var borderPen = new Pen(BorderSubtle);
+            using var headerFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            e.Graphics.FillRectangle(bgBrush, e.Bounds);
+            e.Graphics.DrawLine(borderPen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+
+            TextFormatFlags flags = e.Header?.TextAlign == HorizontalAlignment.Right
+                ? TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis
+                : TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
+            Rectangle padded = Rectangle.Inflate(e.Bounds, -4, 0);
+            TextRenderer.DrawText(e.Graphics, e.Header?.Text ?? string.Empty, headerFont, padded, AccentCyan, flags);
+        };
+
+        listView.DrawItem += (_, e) =>
+        {
+            Color rowBg = e.Item.Selected
+                ? Color.FromArgb(28, 56, 92)
+                : (e.ItemIndex % 2 == 0 ? BgDeep : Color.FromArgb(11, 16, 28));
+            using var bgBrush = new SolidBrush(rowBg);
+            e.Graphics.FillRectangle(bgBrush, e.Bounds);
+        };
+
+        listView.DrawSubItem += (_, e) =>
+        {
+            if (e.Item is null || e.SubItem is null)
+            {
+                return;
+            }
+
+            Color textColor = e.ColumnIndex == 0 ? e.Item.ForeColor : Color.FromArgb(200, 218, 240);
+            TextFormatFlags flags = e.Header?.TextAlign == HorizontalAlignment.Right
+                ? TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis
+                : TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
+            Rectangle padded = Rectangle.Inflate(e.Bounds, -4, 0);
+            TextRenderer.DrawText(e.Graphics, e.SubItem.Text, listView.Font, padded, textColor, flags);
+        };
+    }
+
     private bool IsEditingInputControl() =>
         _searchTextBox.Focused || _jumpRangeInput.ContainsFocus;
+
+    private Star? GetInitialStar() =>
+        _starCollection.FindById(0) ?? _starCollection.Stars.FirstOrDefault();
+
+    private void SetCurrentStar(Star star)
+    {
+        _currentStar = star;
+        _viewport.CurrentStar = star;
+        _currentSystemHeaderLabel.Text = star.DisplayName;
+        _currentSystemDetailsLabel.Text = StarTelemetry.FormatSummary(star);
+        RefreshLocalStarsList();
+    }
+
+    private void RefreshLocalStarsList()
+    {
+        _localStarsListView.BeginUpdate();
+        _localStarsListView.Items.Clear();
+
+        if (_currentStar is not null)
+        {
+            IReadOnlyList<LocalStarRoute> routes = NavigationMath.GetNearestRoutes(
+                _starCollection,
+                _currentStar,
+                count: 8,
+                properNamesOnly: _properNamesOnlyCheckBox.Checked);
+
+            foreach (LocalStarRoute route in routes)
+            {
+                string spec = string.IsNullOrWhiteSpace(route.Destination.SpectralClass)
+                    ? "?"
+                    : route.Destination.SpectralClass;
+                var item = new ListViewItem(route.Destination.DisplayName)
+                {
+                    Tag = route,
+                    ForeColor = SpectralColorMapper.GetBaseColor(route.Destination)
+                };
+                item.SubItems.Add(spec);
+                item.SubItems.Add($"{route.DistanceLightYears:F2}");
+                item.SubItems.Add($"{route.BearingDegrees:F1}°");
+                item.SubItems.Add($"{route.PathDegrees:+0.0;-0.0;0.0}°");
+                _localStarsListView.Items.Add(item);
+            }
+        }
+
+        _localStarsListView.EndUpdate();
+    }
 
     private void ExecutePlanRoute()
     {
@@ -621,15 +668,15 @@ public class MainForm : Form
         {
             _viewport.PlannedRoute = null;
             _autopilotButton.Enabled = false;
-            _routeStatusLabel.Text = $"No route to {destination.DisplayName} with {maxRange:F0} ly max jump. Increase range.";
+            _routeStatusLabel.Text = $"No route to {destination.DisplayName} with {maxRange:F0} ly max jump.";
             return;
         }
 
         _viewport.PlannedRoute = result.Waypoints;
         _autopilotButton.Enabled = result.HopCount > 0;
         _routeStatusLabel.Text =
-            $"Route to {destination.DisplayName}: {result.HopCount} hop(s), {result.TotalDistanceLightYears:F2} ly total.\n" +
-            $"Click Auto-Pilot to fly leg-by-leg.";
+            $"Route to {destination.DisplayName}: {result.HopCount} hop(s), {result.TotalDistanceLightYears:F2} ly.\n" +
+            $"Click True Auto-Pilot or fly near line in Flight Mode.";
         _viewport.Focus();
     }
 
@@ -666,7 +713,7 @@ public class MainForm : Form
         }
 
         Star nextHop = _autopilotQueue.Dequeue();
-        _routeStatusLabel.Text = $"True Auto-Pilot: aligning corridor to {nextHop.DisplayName} ({_autopilotQueue.Count} hop(s) left)...";
+        _routeStatusLabel.Text = $"True Auto-Pilot: aligning corridor -> {nextHop.DisplayName} ({_autopilotQueue.Count} hop(s) left)...";
         _viewport.FlyToStar(nextHop, alignCameraToCorridor: true);
     }
 
@@ -747,20 +794,20 @@ public class MainForm : Form
     private void UpdateStatusLabel()
     {
         string skippedNote = _starCollection.SkippedRowCount > 0
-            ? $", {_starCollection.SkippedRowCount:N0} sentinel/invalid skipped"
+            ? $", {_starCollection.SkippedRowCount:N0} skipped"
             : string.Empty;
 
         if (_properNamesOnlyCheckBox.Checked)
         {
             _statusLabel.Text =
-                $"[{_activeDatasetName}] Filter active: {_starCollection.ProperNamedCount:N0} proper-named stars shown " +
-                $"({_starCollection.Count - _starCollection.ProperNamedCount:N0} unnamed hidden{skippedNote}).";
+                $"[{_activeDatasetName}] {_starCollection.ProperNamedCount:N0} proper-named " +
+                $"({_starCollection.Count - _starCollection.ProperNamedCount:N0} hidden{skippedNote})";
         }
         else
         {
             _statusLabel.Text =
                 $"[{_activeDatasetName}] {_starCollection.Count:N0} stars " +
-                $"({_starCollection.ProperNamedCount:N0} proper, {_starCollection.Count - _starCollection.ProperNamedCount:N0} catalogue{skippedNote}).";
+                $"({_starCollection.ProperNamedCount:N0} proper{skippedNote})";
         }
     }
 

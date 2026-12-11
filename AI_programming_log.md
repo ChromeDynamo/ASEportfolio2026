@@ -1218,5 +1218,20 @@ public static double? EstimateTemperatureKelvin(double? colorIndex)
 1. **Shortest-Arc Yaw Unwrapping (`WrapAngleRadians`):** Simply calling `float.Lerp(startYaw, targetYaw, eased)` causes the camera to spin >180° the wrong direction across `±π`. Normalizing the delta into `[-π, π]` guarantees the autopilot camera always slews via the shortest angular path.
 2. **Segment Contact vs. Waypoint-Only Proximity:** Checking point-to-segment distance across every leg `[W_i, W_{i+1}]` (clamping projection `t` to `[0, 1]`) allows the spaceship to intercept and join a route anywhere along a jump corridor—not just right at a star node—while `t > 0.92f` avoids turning backward toward a waypoint already passed.
 3. **Manual Override Cooldown:** Pressing any steering/stop key immediately breaks route lock and starts a 2.5-second re-capture cooldown so the ship is never immediately re-trapped by the corridor while turning away.
-4. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded (**0 warnings, 0 errors**) and `StarChart3D.Tests` passed **32 / 32**.
+4. **Build Warning Caught (`CS8602`):** Wiring `_viewport.RouteGuidanceStatusChanged` before `_routeStatusLabel` was initialized triggered a `CS8602` possibly-null warning in Commit 7, resolved in Commit 8 by reordering event wiring after UI control creation.
+
+---
+
+### Commit 8 — Dark Aerospace UI Overhaul & Expanded Verification Tests
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 22 — Polish Dark Aerospace UI, Fix `CS8602`, and Expand Automated Tests
+> Upgrade `MainForm.cs` with a cohesive dark aerospace theme (bordered cards, custom owner-drawn dark `ListView` column headers and alternating rows, and refined command bar), fix the `CS8602` warning from Commit 7, and expand `StarChart3D.Tests` to cover `StarRenderCache`, `RoutePlanner.TryFindContactWaypoint`, and `StarFlightAnimator.WrapAngleRadians`.
+
+#### Engineering Critique & Decisions
+1. **Replacing WinForms Default White `ListView` Header:** Standard WinForms `ListView` ignores `BackColor` on column headers and renders a bright white OS header bar. Enabling `OwnerDraw = true` (`DrawColumnHeader`, `DrawItem`, `DrawSubItem`) delivers a consistent dark `#121A2A` aerospace aesthetic with spectral-coloured star names.
+2. **Resolving Commit 7's `CS8602` Warning:** Moved `_viewport.FlightArrived`, `FlightModeChanged`, and `RouteGuidanceStatusChanged` subscriptions after `_routeStatusLabel` and `_flightModeCheckBox` instantiation so the compiler verifies all referenced UI fields are non-null.
+3. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded with **0 warnings, 0 errors**, and `StarChart3D.Tests` passed **37 / 37** assertions.
 3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.
