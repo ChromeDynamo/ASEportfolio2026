@@ -1154,4 +1154,20 @@ public static double? EstimateTemperatureKelvin(double? colorIndex)
 2. **Clamping B-V Input Before Ballesteros Division:** Clamping `ci` to `[-0.4, 2.5]` guards against noisy negative/extreme values causing division near zero in `0.92 * bv + 0.62`.
 3. **Deterministic Resource Cleanup:** Cached GDI+ pens/fonts/brushes in `SectorGridRenderer` are released via `DisposeResources()` from `StarViewportPanel.Dispose`.
 4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
+
+---
+
+### Commit 4 — Automated Verification Suite (`StarChart3D.Tests`) & Final Documentation
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 18 — Add Automated Verification Suite and Update `README.md` Class Documentation
+> Create a zero-dependency `StarChart3D.Tests` project inside `StarChart3D.sln` to verify all core behaviours across Features 1–4 (CSV loading, sentinel filtering, catalogue naming, spectral prefixes, camera clamping, navigation math, $O(1)$ dust wrapping, A* multi-hop routing, 6-DOF flight, and stellar telemetry) and update `README.md` with the final class architecture.
+
+#### Engineering Critique & Build Issue Caught
+1. **Build Failure (`MSB5021`) Without `<UseWindowsForms>true</UseWindowsForms>`:** The initial `StarChart3D.Tests.csproj` failed during multi-node MSBuild compilation (`warning MSB5021`) because the test suite references `System.Windows.Forms.Keys` (used by `SpaceshipFlightController.Update`) without enabling Windows Forms in the test `.csproj`. Adding `<UseWindowsForms>true</UseWindowsForms>` and building cleanly resolved this.
+2. **Test Verification Output (`dotnet run --no-build --no-restore --project StarChart3D.Tests`):**
+   - `Build succeeded. 0 Warning(s), 0 Error(s)`
+   - `Summary: 32 passed, 0 failed.` (covering `hyg_stars.csv` 10,306 stars, `starchart.csv` 493 valid + 6 sentinel skips, `Tau Cet`, `61 Cyg B`, `sdM4`/`DA2` spectral mapping, `Camera3D` pole clamping, `Sol -> Proxima Centauri` bearing/path, `Sol -> Vega` multi-hop A* routing at 10 ly limit, `SpaceshipFlightController` quaternion flight, and `StarTelemetry` solar luminosity/temperature).
 3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.

@@ -27,7 +27,7 @@ I chose this setup over unguided "vibe programming" or inline-only autocomplete 
 
 ### Environment Setup Instructions
 1. **IDE / Tooling:** Visual Studio 2022/2026 (with the *.NET Desktop Development* workload) or the .NET 10 SDK CLI (`dotnet`).
-2. **Target Framework:** `.NET 10` (`net10.0-windows`, Windows Forms + `System.Numerics` 3D projection engine, zero external NuGet dependencies required for the core application).
+2. **Target Framework:** `.NET 10` (`net10.0-windows`, Windows Forms + `System.Numerics` 3D projection engine, zero external NuGet dependencies required).
 3. **Opening & Running the Project:**
    - Open `01Assignment1_AIprogramming_3DstarChart/StarChart3D.sln` in Visual Studio and press `F5`, **or**
    - From a terminal in `01Assignment1_AIprogramming_3DstarChart`:
@@ -36,22 +36,33 @@ I chose this setup over unguided "vibe programming" or inline-only autocomplete 
      dotnet build StarChart3D.sln
      dotnet run --project StarChart3D/StarChart3D.csproj
      ```
+4. **Running the Automated Verification Suite (32 checks across Features 1–4):**
+   ```powershell
+   dotnet run --project StarChart3D.Tests/StarChart3D.Tests.csproj
+   ```
 
 ### Project Overview & Class Structure
-*(To be expanded in Feature 4.)*
+An interactive `.NET 10` 3D Star Chart & Elite-inspired Spaceflight Simulation built on the Astronexus HYG v4.1 stellar catalogue:
 - `01Assignment1_AIprogramming_3DstarChart/StarChart3D/`
   - `Program.cs` — Application entry point (`STAThread`, WinForms initialization, and `--verify-data` CLI check).
-  - `MainForm.cs` — Main application window hosting the toolbar controls, docked Local Stars navigation panel, and 3D viewport.
+  - `MainForm.cs` — Main window hosting the toolbar (dataset switcher, proper-name filter, labels, dust, sector grid, 6-DOF flight toggle, intro replay, camera reset), docked Local Stars & A* Route Planner side panel, and 3D viewport.
   - `Star.cs` — Domain model for a star (`Id`, catalogue IDs, `ProperName`, `CatalogueName`, `DisplayName`, `HasProperName`, RA/Dec, parsecs & light-years `PositionLightYears`, magnitudes, spectral class).
   - `CatalogueNameGenerator.cs` — Generates deterministic astronomical catalogue designations (Bayer/Flamsteed, Gliese, HIP, HD, HR, HYG) with binary-component disambiguation.
-  - `StarCollection.cs` — Header-mapped, quote-aware HYG CSV loader, sentinel filter, and spatial/name query repository.
-  - `Camera3D.cs` — 3D perspective camera (yaw/pitch scan, pan, exponential distance zoom, pose animation hook, and world-to-screen projection).
+  - `StarCollection.cs` — Header-mapped, quote-aware HYG CSV loader, sentinel filter, dataset discovery, and spatial/name query repository.
+  - `Camera3D.cs` — 3D perspective camera supporting both orbit/pan navigation and custom 6-DOF chase-camera poses.
   - `SpectralColorMapper.cs` — Maps MK spectral classes (`O..M`, `D`, `W`, `C/R/N/S`, `sd`/`d` prefixes) and B-V colour indices to display colours.
   - `StarFlightAnimator.cs` — Cubic ease-in-out 3D trajectory animator for initial approach and star-to-star jumps.
-  - `SpaceDustField.cs` — Camera-relative 3D cosmic dust simulation with velocity-scaled flight streaks.
-  - `NavigationMath.cs` — Computes interstellar distance (ly), equatorial bearing (`0°–360°`), and vertical path inclination (`-90°–+90°`) for nearest local stars.
-  - `StarViewportPanel.cs` — Double-buffered 3D star chart viewport with overlap-free labels, spectral legend, dust particles, star click-picking, trajectory reticle, and mouse/keyboard navigation.
+  - `SpaceDustField.cs` — $O(1)$ wrapping camera-relative 3D cosmic dust simulation with velocity-scaled flight streaks.
+  - `NavigationMath.cs` — Computes `double`-precision interstellar distance (ly), equatorial bearing (`0°–360°`), and vertical path inclination (`-90°–+90°`) for nearest local stars.
+  - `SpaceshipFlightController.cs` — Quaternion-based 6-DOF spaceship attitude physics (pitch, yaw, roll, throttle, afterburner boost) and chase-cam controller.
+  - `SpaceshipModel3D.cs` — Low-poly Elite-style 3D starfighter mesh renderer with back-face culling, painter's sorting, directional shading, and thruster plumes.
+  - `RoutePlanner.cs` — 3D spatial-hash-accelerated A* pathfinder computing optimal multi-hop routes within a configurable max jump range.
+  - `SectorGridRenderer.cs` — 3D heliocentric equatorial sector grid (`10 / 25 / 50 / 100 ly` rings and cardinal RA axes).
+  - `StarTelemetry.cs` — Computes derived solar luminosity ratio ($L/L_\odot$), Ballesteros effective surface temperature (K), and catalogue cross-references.
+  - `StarViewportPanel.cs` — Double-buffered 3D viewport integrating star projection, cached GDI+ overlays, star click-picking, dust, sector grid, 3D spaceship rendering, and flight HUD.
   - `Data/*.csv` — Bundled HYG star datasets (`hyg_stars.csv` with 10,306 stars, `bigstarchart.csv` with 2,000 stars, and `starchart.csv` with 499 rows / 493 valid after filtering unknown-parallax sentinels), switchable at runtime via the toolbar selector.
+- `01Assignment1_AIprogramming_3DstarChart/StarChart3D.Tests/`
+  - `Program.cs` — Self-contained 32-assertion verification suite covering CSV loading, catalogue naming, spectral colours, 3D camera clamping, navigation math, A* route planning, 6-DOF flight, and telemetry.
 
 ---
 
