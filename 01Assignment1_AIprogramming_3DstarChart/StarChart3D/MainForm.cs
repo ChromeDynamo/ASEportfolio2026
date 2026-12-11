@@ -21,8 +21,16 @@ public class MainForm : Form
     private readonly Label _currentSystemDetailsLabel;
     private readonly Label _localStarsTitleLabel;
     private readonly ListView _localStarsListView;
+    private readonly Panel _routePlannerPanel;
+    private readonly TextBox _searchTextBox;
+    private readonly NumericUpDown _jumpRangeInput;
+    private readonly Button _planRouteButton;
+    private readonly Button _autopilotButton;
+    private readonly Button _clearRouteButton;
+    private readonly Label _routeStatusLabel;
     private readonly Button _returnToSolButton;
     private readonly StarViewportPanel _viewport;
+    private readonly Queue<Star> _autopilotQueue = new();
     private Star? _currentStar;
     private string _activeDatasetName = "hyg_stars.csv";
 
@@ -46,7 +54,11 @@ public class MainForm : Form
             Dock = DockStyle.Fill,
             StarCollection = _starCollection
         };
-        _viewport.FlightArrived += (_, arrivedStar) => SetCurrentStar(arrivedStar);
+        _viewport.FlightArrived += (_, arrivedStar) =>
+        {
+            SetCurrentStar(arrivedStar);
+            AdvanceAutopilotQueue();
+        };
         _viewport.FlightModeChanged += (_, active) =>
         {
             if (_flightModeCheckBox is not null && _flightModeCheckBox.Checked != active)
@@ -250,6 +262,7 @@ public class MainForm : Form
         _returnToSolButton.FlatAppearance.BorderColor = Color.FromArgb(70, 95, 140);
         _returnToSolButton.Click += (_, _) =>
         {
+            _autopilotQueue.Clear();
             Star? sol = GetInitialStar();
             if (sol is not null)
             {
@@ -257,6 +270,121 @@ public class MainForm : Form
             }
             _viewport.Focus();
         };
+
+        _routePlannerPanel = new Panel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 148,
+            Padding = new Padding(0, 8, 0, 8),
+            BackColor = Color.FromArgb(14, 18, 28)
+        };
+
+        var plannerHeader = new Label
+        {
+            Location = new Point(0, 6),
+            Size = new Size(340, 20),
+            ForeColor = Color.FromArgb(255, 215, 110),
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            Text = "A* Jump Route Planner"
+        };
+
+        _searchTextBox = new TextBox
+        {
+            Location = new Point(0, 30),
+            Width = 216,
+            BackColor = Color.FromArgb(22, 28, 42),
+            ForeColor = Color.WhiteSmoke,
+            BorderStyle = BorderStyle.FixedSingle,
+            Font = new Font("Segoe UI", 9f),
+            PlaceholderText = "Star name (e.g. Sirius, Vega)",
+            AutoCompleteMode = AutoCompleteMode.SuggestAppend,
+            AutoCompleteSource = AutoCompleteSource.CustomSource
+        };
+
+        var rangeLabel = new Label
+        {
+            Location = new Point(222, 33),
+            Size = new Size(46, 20),
+            ForeColor = Color.LightSteelBlue,
+            Font = new Font("Segoe UI", 8.5f),
+            Text = "Max ly:"
+        };
+
+        _jumpRangeInput = new NumericUpDown
+        {
+            Location = new Point(270, 30),
+            Width = 68,
+            Minimum = 4,
+            Maximum = 500,
+            Value = 15,
+            DecimalPlaces = 0,
+            BackColor = Color.FromArgb(22, 28, 42),
+            ForeColor = Color.WhiteSmoke,
+            BorderStyle = BorderStyle.FixedSingle,
+            Font = new Font("Segoe UI", 9f)
+        };
+
+        _planRouteButton = new Button
+        {
+            Location = new Point(0, 62),
+            Size = new Size(108, 30),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(38, 62, 94),
+            ForeColor = Color.WhiteSmoke,
+            Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
+            Text = "Plan Route"
+        };
+        _planRouteButton.FlatAppearance.BorderColor = Color.FromArgb(80, 120, 175);
+        _planRouteButton.Click += (_, _) => ExecutePlanRoute();
+
+        _autopilotButton = new Button
+        {
+            Location = new Point(115, 62),
+            Size = new Size(115, 30),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(30, 86, 78),
+            ForeColor = Color.WhiteSmoke,
+            Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
+            Text = "Auto-Pilot",
+            Enabled = false
+        };
+        _autopilotButton.FlatAppearance.BorderColor = Color.FromArgb(70, 150, 130);
+        _autopilotButton.Click += (_, _) => StartRouteAutopilot();
+
+        _clearRouteButton = new Button
+        {
+            Location = new Point(237, 62),
+            Size = new Size(101, 30),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(40, 44, 58),
+            ForeColor = Color.LightGray,
+            Font = new Font("Segoe UI", 8.75f),
+            Text = "Clear"
+        };
+        _clearRouteButton.FlatAppearance.BorderColor = Color.FromArgb(75, 85, 110);
+        _clearRouteButton.Click += (_, _) =>
+        {
+            ClearPlannedRoute();
+            _viewport.Focus();
+        };
+
+        _routeStatusLabel = new Label
+        {
+            Location = new Point(0, 98),
+            Size = new Size(340, 44),
+            ForeColor = Color.LightSteelBlue,
+            Font = new Font("Consolas", 8.25f),
+            Text = "Enter a destination star and jump range."
+        };
+
+        _routePlannerPanel.Controls.Add(plannerHeader);
+        _routePlannerPanel.Controls.Add(_searchTextBox);
+        _routePlannerPanel.Controls.Add(rangeLabel);
+        _routePlannerPanel.Controls.Add(_jumpRangeInput);
+        _routePlannerPanel.Controls.Add(_planRouteButton);
+        _routePlannerPanel.Controls.Add(_autopilotButton);
+        _routePlannerPanel.Controls.Add(_clearRouteButton);
+        _routePlannerPanel.Controls.Add(_routeStatusLabel);
 
         _localStarsListView = new ListView
         {
@@ -295,6 +423,7 @@ public class MainForm : Form
         };
 
         _navPanel.Controls.Add(_localStarsListView);
+        _navPanel.Controls.Add(_routePlannerPanel);
         _navPanel.Controls.Add(_returnToSolButton);
         _navPanel.Controls.Add(_localStarsTitleLabel);
         _navPanel.Controls.Add(_currentSystemDetailsLabel);
@@ -380,6 +509,16 @@ public class MainForm : Form
     /// <inheritdoc />
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (IsEditingInputControl())
+        {
+            if ((keyData & Keys.KeyCode) == Keys.Enter && _searchTextBox.Focused)
+            {
+                ExecutePlanRoute();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
         if (!_datasetComboBox.DroppedDown)
         {
             Keys key = keyData & Keys.KeyCode;
@@ -398,6 +537,12 @@ public class MainForm : Form
     /// <inheritdoc />
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        if (IsEditingInputControl())
+        {
+            base.OnKeyDown(e);
+            return;
+        }
+
         if (_viewport.HandleCameraKeyDown(e.KeyCode))
         {
             e.Handled = true;
@@ -410,8 +555,106 @@ public class MainForm : Form
     /// <inheritdoc />
     protected override void OnKeyUp(KeyEventArgs e)
     {
-        _viewport.HandleCameraKeyUp(e.KeyCode);
+        if (!IsEditingInputControl())
+        {
+            _viewport.HandleCameraKeyUp(e.KeyCode);
+        }
         base.OnKeyUp(e);
+    }
+
+    private bool IsEditingInputControl() =>
+        _searchTextBox.Focused || _jumpRangeInput.ContainsFocus;
+
+    private void ExecutePlanRoute()
+    {
+        if (_currentStar is null)
+        {
+            return;
+        }
+
+        string query = _searchTextBox.Text.Trim();
+        Star? destination = _starCollection.FindByName(query);
+        if (destination is null && !string.IsNullOrEmpty(query))
+        {
+            destination = _starCollection.GetStars(_properNamesOnlyCheckBox.Checked)
+                .FirstOrDefault(s => s.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (destination is null)
+        {
+            _routeStatusLabel.Text = $"Star '{query}' not found in dataset.";
+            _autopilotButton.Enabled = false;
+            return;
+        }
+
+        double maxRange = (double)_jumpRangeInput.Value;
+        PlannedRouteResult? result = RoutePlanner.FindRoute(
+            _starCollection.GetStars(_properNamesOnlyCheckBox.Checked),
+            _currentStar,
+            destination,
+            maxRange);
+
+        if (result is null)
+        {
+            _viewport.PlannedRoute = null;
+            _autopilotButton.Enabled = false;
+            _routeStatusLabel.Text = $"No route to {destination.DisplayName} with {maxRange:F0} ly max jump. Increase range.";
+            return;
+        }
+
+        _viewport.PlannedRoute = result.Waypoints;
+        _autopilotButton.Enabled = result.HopCount > 0;
+        _routeStatusLabel.Text =
+            $"Route to {destination.DisplayName}: {result.HopCount} hop(s), {result.TotalDistanceLightYears:F2} ly total.\n" +
+            $"Click Auto-Pilot to fly leg-by-leg.";
+        _viewport.Focus();
+    }
+
+    private void StartRouteAutopilot()
+    {
+        if (_viewport.PlannedRoute is null || _viewport.PlannedRoute.Count < 2)
+        {
+            return;
+        }
+
+        _autopilotQueue.Clear();
+        for (int i = 1; i < _viewport.PlannedRoute.Count; i++)
+        {
+            _autopilotQueue.Enqueue(_viewport.PlannedRoute[i]);
+        }
+
+        AdvanceAutopilotQueue();
+        _viewport.Focus();
+    }
+
+    private void AdvanceAutopilotQueue()
+    {
+        if (_autopilotQueue.Count == 0)
+        {
+            return;
+        }
+
+        Star nextHop = _autopilotQueue.Dequeue();
+        _routeStatusLabel.Text = $"Auto-Pilot: jumping to {nextHop.DisplayName} ({_autopilotQueue.Count} hop(s) left)...";
+        _viewport.FlyToStar(nextHop);
+    }
+
+    private void ClearPlannedRoute()
+    {
+        _autopilotQueue.Clear();
+        _viewport.PlannedRoute = null;
+        _autopilotButton.Enabled = false;
+        _routeStatusLabel.Text = "Enter a destination star and jump range.";
+    }
+
+    private void RefreshSearchAutocomplete()
+    {
+        var source = new AutoCompleteStringCollection();
+        foreach (Star s in _starCollection.Stars)
+        {
+            source.Add(s.DisplayName);
+        }
+        _searchTextBox.AutoCompleteCustomSource = source;
     }
 
     private void PopulateDatasetSelector()
@@ -452,6 +695,8 @@ public class MainForm : Form
     {
         _starCollection.LoadFromCsv(option.FullPath);
         _activeDatasetName = option.Name;
+        ClearPlannedRoute();
+        RefreshSearchAutocomplete();
         Star? initial = GetInitialStar();
         if (initial is not null)
         {

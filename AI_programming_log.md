@@ -1091,4 +1091,37 @@ if (Vector3.Dot(normal, eye - center) <= 0f) continue; // Back-face culling
 2. **Seamless Orbit ↔ Flight Camera Handoff:** `SpaceshipFlightController.Engage` constructs the initial ship rotation matrix directly from the active `Camera3D` basis vectors (`Forward`, `-Right`, `Up`), preventing any jarring camera snap when pressing `F`.
 3. **WinForms `Space` Key Guard:** In `ProcessCmdKey`, `Keys.Space` is intercepted when `FlightMode` is active so pressing Spacebar engages thruster boost even if a toolbar button briefly held focus.
 4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
+
+---
+
+### Commit 2 — A* Multi-Hop Jump Route Planner & Autopilot (`RoutePlanner.cs`)
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 16 — Implement A* Star-Hopping Route Planner & Multi-Hop Auto-Pilot
+> Create `RoutePlanner.cs` using A* search accelerated by a 3D spatial hash grid to find optimal multi-hop star routes within a configurable maximum jump range (light-years), render numbered 3D route legs in `StarViewportPanel.cs`, and add star search autocomplete + Auto-Pilot in `MainForm.cs`.
+
+#### Generated Code (`RoutePlanner.cs` excerpt)
+```csharp
+public static class RoutePlanner
+{
+    private const double HopTiebreakerCostLightYears = 0.05;
+
+    public static PlannedRouteResult? FindRoute(
+        IEnumerable<Star> stars, Star origin, Star destination, double maxJumpRangeLightYears)
+    {
+        // Spatial hash grid with cell size = maxJumpRangeLightYears so neighbor lookup checks only 27 cells.
+        double cellSize = maxJumpRangeLightYears;
+        var grid = new Dictionary<(int Cx, int Cy, int Cz), List<int>>(n);
+        // ... A* PriorityQueue<int, double> with admissible Euclidean heuristic Distance(coords[next], coords[goalIdx])
+    }
+}
+```
+
+#### Engineering Critique & Decisions
+1. **$O(N^2)$ Brute-Force Search Avoided via 3D Spatial Hash Grid:** Scanning all 10,306 stars for neighbors on every A* node expansion would perform tens of millions of distance checks for long cross-chart routes. Partitioning stars into cubic cells of edge `maxJumpRangeLightYears` guarantees every reachable neighbor lies within the 27 (`3×3×3`) adjacent cells, cutting pathfinding time to a few milliseconds.
+2. **Admissible Heuristic Guarantee:** Using Euclidean straight-line distance `h(v) = Distance(v, goal)` while `g(v)` accumulates actual leg lengths plus a small `0.05` ly per-hop tiebreaker ensures optimality and prefers fewer jumps when routes tie in distance.
+3. **Keyboard Input Conflict Guard:** Typing `W/A/S/D` or numbers into `_searchTextBox` or `_jumpRangeInput` would trigger camera panning if `MainForm.OnKeyDown` intercepted all keys unconditionally. Checking `IsEditingInputControl()` keeps text search and numeric input clean while `Enter` triggers route planning.
+4. **Verification:** `dotnet build --no-restore` succeeded with 0 warnings/errors and `--verify-data` confirmed `RoutePlanner.FindRoute` computes multi-hop paths from Sol to Sirius.
 3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.

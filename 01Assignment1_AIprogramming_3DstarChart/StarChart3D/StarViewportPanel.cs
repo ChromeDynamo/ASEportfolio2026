@@ -16,6 +16,7 @@ public sealed class StarViewportPanel : Panel
 
     private StarCollection? _starCollection;
     private Star? _currentStar;
+    private IReadOnlyList<Star>? _plannedRoute;
     private bool _properNamesOnly;
     private bool _showStarNames = true;
     private bool _showSpaceDust = true;
@@ -56,6 +57,8 @@ public sealed class StarViewportPanel : Panel
     private readonly Pen _destReticlePen = new(Color.FromArgb(220, 255, 215, 95), 1.5f);
     private readonly Pen _originPen = new(Color.FromArgb(80, 100, 180, 255), 1f);
     private readonly Pen _trajectoryPen = new(Color.FromArgb(140, 120, 210, 255), 1.2f) { DashStyle = DashStyle.Dash };
+    private readonly Pen _routePen = new(Color.FromArgb(200, 255, 195, 75), 1.8f);
+    private readonly Pen _routeNodePen = new(Color.FromArgb(215, 255, 220, 110), 1.4f);
 
     /// <summary>
     /// Occurs when a flight animation completes and arrives at a destination star.
@@ -126,6 +129,21 @@ public sealed class StarViewportPanel : Panel
         set
         {
             _currentStar = value;
+            Invalidate();
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the planned multi-hop route highlighted in the 3D viewport.
+    /// </summary>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public IReadOnlyList<Star>? PlannedRoute
+    {
+        get => _plannedRoute;
+        set
+        {
+            _plannedRoute = value;
             Invalidate();
         }
     }
@@ -458,6 +476,7 @@ public sealed class StarViewportPanel : Panel
         // Draw far-to-near so closer bright stars render cleanly on top of distant background stars.
         _projectedBuffer.Sort((a, b) => b.Depth.CompareTo(a.Depth));
 
+        DrawPlannedRoute(g);
         DrawFlightTrajectory(g);
 
         foreach (ProjectedStar item in _projectedBuffer)
@@ -537,6 +556,8 @@ public sealed class StarViewportPanel : Panel
             _destReticlePen.Dispose();
             _originPen.Dispose();
             _trajectoryPen.Dispose();
+            _routePen.Dispose();
+            _routeNodePen.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -751,6 +772,42 @@ public sealed class StarViewportPanel : Panel
         }
 
         g.DrawEllipse(_reticlePen, p.X - 11f, p.Y - 11f, 22f, 22f);
+    }
+
+    private void DrawPlannedRoute(Graphics g)
+    {
+        if (_plannedRoute is null || _plannedRoute.Count < 2)
+        {
+            return;
+        }
+
+        PointF? previous = null;
+        for (int i = 0; i < _plannedRoute.Count; i++)
+        {
+            Star waypoint = _plannedRoute[i];
+            if (Camera.TryProject(waypoint.PositionLightYears, Width, Height, out PointF current, out _))
+            {
+                if (previous.HasValue)
+                {
+                    g.DrawLine(_routePen, previous.Value, current);
+                }
+
+                float radius = i == _plannedRoute.Count - 1 ? 10f : 7f;
+                g.DrawEllipse(_routeNodePen, current.X - radius, current.Y - radius, radius * 2f, radius * 2f);
+                if (i > 0)
+                {
+                    string label = i == _plannedRoute.Count - 1
+                        ? $"#{i}: {waypoint.DisplayName}"
+                        : $"#{i}";
+                    g.DrawString(label, _labelFont, _highlightBrush, current.X + radius + 3f, current.Y - 7f);
+                }
+                previous = current;
+            }
+            else
+            {
+                previous = null;
+            }
+        }
     }
 
     private void DrawFlightTrajectory(Graphics g)
