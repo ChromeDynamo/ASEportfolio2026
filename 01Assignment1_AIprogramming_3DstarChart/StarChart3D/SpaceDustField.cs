@@ -80,7 +80,6 @@ public sealed class SpaceDustField
             return;
         }
 
-        Vector3 eye = camera.EyePosition;
         Vector3 forward = camera.Forward;
         Vector3 right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitZ));
         Vector3 up = Vector3.Normalize(Vector3.Cross(right, forward));
@@ -154,14 +153,8 @@ public sealed class SpaceDustField
             dotBrush.Color = moteColor;
             g.FillEllipse(dotBrush, sx1 - size * 0.5f, sy1 - size * 0.5f, size, size);
         }
-
-        _ = eye; // offset is already relative to camera EyePosition
     }
 
-    private static float WrapAxis(float value)
-    {
-        while (value > HalfExtent) value -= BoxSize;
-        while (value < -HalfExtent) value += BoxSize;
-        return value;
-    }
+    private static float WrapAxis(float value) =>
+        value - BoxSize * MathF.Floor((value + HalfExtent) / BoxSize);
 }

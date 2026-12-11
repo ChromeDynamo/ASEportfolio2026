@@ -1019,4 +1019,28 @@ private Star? PickStarAt(Point location)
 2. **Dynamic Flight Duration Scaling:** Using a fixed 2-second animation feels slow when hopping 1.3 ly from Toliman to Proxima Centauri and rushed when flying 100 ly. Scaling `duration` via `Math.Clamp(1.2f + jumpDistance * 0.035f, 1.3f, 3.6f)` keeps both short hops and long jumps smooth.
 3. **Single-Click Navigation & Immediate Focus Return:** Using `MouseClick` with `HitTest(e.Location)` launches travel on a single click (in addition to `ItemActivate` for keyboard Enter), and refocusing `_viewport` keeps WASD/arrow camera controls active during flight.
 4. **Verification:** `dotnet build --no-restore` succeeded with 0 warnings/errors, and `--verify-data` confirmed local star distances, bearings, and path angles around Sol.
+
+---
+
+### Code Review & Critique Q&A (Feature 3)
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature3-3d_movement`
+
+#### Review Question 9 — *Now that `SpaceDustField` keeps `_frameTimer` repainting at 60 FPS, why are `DrawSpectralLegend`, `DrawControlsLegend`, `DrawHudOverlay`, and `DrawStarLabels` creating `new Font(...)`, `new Brush(...)`, and `new Pen(...)` inside `OnPaint` on every frame instead of caching them?*
+- **Critique & Fix Applied:** That was a real GDI+ allocation inefficiency in the initial 60 FPS loop: allocating native Windows font/brush/pen handles inside `OnPaint` creates ~60 allocations per second per resource and increases GC pressure. Refactored `StarViewportPanel` to cache reusable `Font`, `SolidBrush`, and `Pen` fields once at construction and dispose all of them deterministically in `Dispose(bool disposing)`.
+
+#### Review Question 10 — *In `SpaceDustField.WrapAxis`, what happens if the camera jumps a huge distance in one frame (like resetting from 1,000 ly away)—would a `while` loop spin many times instead of wrapping in $O(1)$ time with modulo math, and why is `Vector3 eye = camera.EyePosition;` still sitting unused in `Render`?*
+- **Critique & Fix Applied:** Good catch on both counts. A `while (value > HalfExtent)` loop takes $O(\Delta / \text{BoxSize})$ iterations on large single-frame camera teleports (e.g., `ResetCamera()` from 1,000 ly away). Replaced `WrapAxis` with $O(1)$ modulo wrapping `value - BoxSize * MathF.Floor((value + HalfExtent) / BoxSize)` and removed the unused `eye` local variable (and `_ = eye;` suppression) from `SpaceDustField.Render`.
+
+#### Review Question 11 — *Why does `NavigationMath.GetNearestRoutes` sort using `float` `Vector3.DistanceSquared` while `CalculateRoute` computes distance, bearing, and path using `double`? Could `float` precision ever affect closely spaced binary stars like `Gl 65A` and `Gl 65B`?*
+- **Critique & Fix Applied:** Mixing `float` sorting (`Vector3.DistanceSquared`) with `double` distance calculation creates a subtle precision mismatch for binary pairs or distant clusters whose squared distances differ only beyond ~7 significant digits. Updated `NavigationMath.GetNearestRoutes` to sort directly using `double` squared Euclidean displacement (`dx * dx + dy * dy + dz * dz` in parsecs) so the ordering precision matches `CalculateRoute`.
+
+#### Review Question 12 — *Why does `StartFlightToStar` set `_interpolateAngles = false` instead of rotating the camera toward the destination star, and what happens to `float.Lerp(_startYaw, _endYaw, eased)` if yaw angles cross $0 / 2\pi$?*
+- **Explanation:** Setting `_interpolateAngles = false` during star-to-star jumps preserves free-look: the user can drag with the mouse or use arrow keys to scan the passing starfield and dust streaks while flying, without the animator fighting their camera angle. In `StartIntroApproach`, `_startYaw` (`-0.35` rad) and `_endYaw` (`+0.6` rad) are fixed constants that do not wrap across $2\pi$; however, if arbitrary user yaw angles were ever interpolated in future extensions, shortest-arc angular wrapping (`delta = ((end - start + PI) % 2PI) - PI`) would be required to prevent spinning the long way around.
+
+#### Review Question 13 — *What happens if I fly to an unnamed star like `Gl 65A` and then turn on `Proper Names Only`, and how does `PickStarAt` avoid accidentally triggering a jump when I'm just dragging the mouse to rotate?*
+- **Explanation:**
+  - **Filter Interaction:** `_currentStar` remains `Gl 65A` (so the cyan reticle still marks your orbital position and the Local Stars list updates to show the 8 nearest proper-named neighbours around `Gl 65A`), while `StarCollection.GetStars(true)` hides the unnamed star dots from 3D projection and `PickStarAt` until you turn the filter off or fly to a proper-named star.
+  - **Drag vs. Click Guard:** `OnMouseDown` records `_mouseDownPosition`, and `OnMouseUp` only invokes `PickStarAt` and `FlyToStar` if the left mouse button moved `<= 4` pixels in both X and Y (`Math.Abs(e.X - _mouseDownPosition.X) <= 4 && Math.Abs(e.Y - _mouseDownPosition.Y) <= 4`). Any camera orbit drag skips picking completely.
 3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.

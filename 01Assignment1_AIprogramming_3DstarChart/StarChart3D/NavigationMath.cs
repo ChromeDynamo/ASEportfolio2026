@@ -1,5 +1,3 @@
-using System.Numerics;
-
 namespace StarChart3D;
 
 /// <summary>
@@ -76,11 +74,16 @@ public static class NavigationMath
         ArgumentNullException.ThrowIfNull(origin);
 
         int clampedCount = Math.Clamp(count, 1, 25);
-        Vector3 originPos = origin.PositionLightYears;
 
         return collection.GetStars(properNamesOnly)
             .Where(s => s.Id != origin.Id)
-            .OrderBy(s => Vector3.DistanceSquared(originPos, s.PositionLightYears))
+            .OrderBy(s =>
+            {
+                double dx = s.X - origin.X;
+                double dy = s.Y - origin.Y;
+                double dz = s.Z - origin.Z;
+                return dx * dx + dy * dy + dz * dz;
+            })
             .Take(clampedCount)
             .Select(s => CalculateRoute(origin, s))
             .ToList();

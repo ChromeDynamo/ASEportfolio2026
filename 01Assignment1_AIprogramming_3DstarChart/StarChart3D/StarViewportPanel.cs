@@ -35,6 +35,26 @@ public sealed class StarViewportPanel : Panel
     private bool _isRotating;
     private bool _isPanning;
 
+    // Cached GDI+ resources reused across 60 FPS repaints to avoid per-frame allocations.
+    private readonly Font _labelFont = new("Segoe UI", 8.25f, FontStyle.Regular);
+    private readonly Font _boldLabelFont = new("Segoe UI", 8.75f, FontStyle.Bold);
+    private readonly Font _legendTitleFont = new("Segoe UI", 8.5f, FontStyle.Bold);
+    private readonly Font _controlsFont = new("Consolas", 8f, FontStyle.Regular);
+    private readonly Font _hudFont = new("Consolas", 9.5f, FontStyle.Regular);
+    private readonly SolidBrush _coreBrush = new(Color.White);
+    private readonly SolidBrush _haloBrush = new(Color.FromArgb(70, 180, 210, 255));
+    private readonly SolidBrush _properBrush = new(Color.FromArgb(225, 225, 240, 255));
+    private readonly SolidBrush _catalogueBrush = new(Color.FromArgb(165, 165, 195, 225));
+    private readonly SolidBrush _highlightBrush = new(Color.FromArgb(255, 255, 230, 140));
+    private readonly SolidBrush _overlayBgBrush = new(Color.FromArgb(150, 12, 16, 28));
+    private readonly SolidBrush _overlayTextBrush = new(Color.FromArgb(220, 220, 235, 250));
+    private readonly SolidBrush _hudBrush = new(Color.FromArgb(200, 170, 200, 240));
+    private readonly Pen _overlayBorderPen = new(Color.FromArgb(90, 100, 130, 180));
+    private readonly Pen _reticlePen = new(Color.FromArgb(200, 110, 220, 255), 1.4f);
+    private readonly Pen _destReticlePen = new(Color.FromArgb(220, 255, 215, 95), 1.5f);
+    private readonly Pen _originPen = new(Color.FromArgb(80, 100, 180, 255), 1f);
+    private readonly Pen _trajectoryPen = new(Color.FromArgb(140, 120, 210, 255), 1.2f) { DashStyle = DashStyle.Dash };
+
     /// <summary>
     /// Occurs when a flight animation completes and arrives at a destination star.
     /// </summary>
@@ -387,27 +407,24 @@ public sealed class StarViewportPanel : Panel
 
         DrawFlightTrajectory(g);
 
-        using var coreBrush = new SolidBrush(Color.White);
-        using var haloBrush = new SolidBrush(Color.FromArgb(70, 180, 210, 255));
-
         foreach (ProjectedStar item in _projectedBuffer)
         {
             float r = item.Radius;
             if (r >= 2.2f)
             {
                 float haloRadius = r * 2.1f;
-                haloBrush.Color = Color.FromArgb(Math.Min(75, item.Color.A / 3), item.Color.R, item.Color.G, item.Color.B);
+                _haloBrush.Color = Color.FromArgb(Math.Min(75, item.Color.A / 3), item.Color.R, item.Color.G, item.Color.B);
                 g.FillEllipse(
-                    haloBrush,
+                    _haloBrush,
                     item.Screen.X - haloRadius,
                     item.Screen.Y - haloRadius,
                     haloRadius * 2f,
                     haloRadius * 2f);
             }
 
-            coreBrush.Color = item.Color;
+            _coreBrush.Color = item.Color;
             g.FillEllipse(
-                coreBrush,
+                _coreBrush,
                 item.Screen.X - r,
                 item.Screen.Y - r,
                 r * 2f,
@@ -439,6 +456,25 @@ public sealed class StarViewportPanel : Panel
             _frameTimer.Stop();
             _frameTimer.Tick -= OnFrameTimerTick;
             _frameTimer.Dispose();
+
+            _labelFont.Dispose();
+            _boldLabelFont.Dispose();
+            _legendTitleFont.Dispose();
+            _controlsFont.Dispose();
+            _hudFont.Dispose();
+            _coreBrush.Dispose();
+            _haloBrush.Dispose();
+            _properBrush.Dispose();
+            _catalogueBrush.Dispose();
+            _highlightBrush.Dispose();
+            _overlayBgBrush.Dispose();
+            _overlayTextBrush.Dispose();
+            _hudBrush.Dispose();
+            _overlayBorderPen.Dispose();
+            _reticlePen.Dispose();
+            _destReticlePen.Dispose();
+            _originPen.Dispose();
+            _trajectoryPen.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -607,12 +643,6 @@ public sealed class StarViewportPanel : Panel
             .Take(MaxLabelsPerFrame * 4)
             .ToList();
 
-        using var labelFont = new Font("Segoe UI", 8.25f, FontStyle.Regular);
-        using var solFont = new Font("Segoe UI", 8.75f, FontStyle.Bold);
-        using var properBrush = new SolidBrush(Color.FromArgb(225, 225, 240, 255));
-        using var catalogueBrush = new SolidBrush(Color.FromArgb(165, 165, 195, 225));
-        using var highlightBrush = new SolidBrush(Color.FromArgb(255, 255, 230, 140));
-
         int drawn = 0;
         foreach (ProjectedStar item in labelCandidates)
         {
@@ -622,7 +652,7 @@ public sealed class StarViewportPanel : Panel
             }
 
             bool isFocus = ReferenceEquals(item.Star, _currentStar) || item.Star.Id == 0;
-            Font font = isFocus ? solFont : labelFont;
+            Font font = isFocus ? _boldLabelFont : _labelFont;
             string text = item.Star.DisplayName;
             SizeF size = g.MeasureString(text, font);
 
@@ -636,8 +666,8 @@ public sealed class StarViewportPanel : Panel
             }
 
             Brush brush = isFocus
-                ? highlightBrush
-                : (item.Star.HasProperName ? properBrush : catalogueBrush);
+                ? _highlightBrush
+                : (item.Star.HasProperName ? _properBrush : _catalogueBrush);
 
             g.DrawString(text, font, brush, lx, ly);
             _placedLabelBounds.Add(rect);
@@ -653,8 +683,7 @@ public sealed class StarViewportPanel : Panel
             return;
         }
 
-        using var pen = new Pen(Color.FromArgb(200, 110, 220, 255), 1.4f);
-        g.DrawEllipse(pen, p.X - 11f, p.Y - 11f, 22f, 22f);
+        g.DrawEllipse(_reticlePen, p.X - 11f, p.Y - 11f, 22f, 22f);
     }
 
     private void DrawFlightTrajectory(Graphics g)
@@ -666,18 +695,13 @@ public sealed class StarViewportPanel : Panel
 
         if (Camera.TryProject(dest.PositionLightYears, Width, Height, out PointF destScreen, out _))
         {
-            using var destPen = new Pen(Color.FromArgb(220, 255, 215, 95), 1.5f);
-            g.DrawEllipse(destPen, destScreen.X - 13f, destScreen.Y - 13f, 26f, 26f);
+            g.DrawEllipse(_destReticlePen, destScreen.X - 13f, destScreen.Y - 13f, 26f, 26f);
 
             if (_currentStar is not null &&
                 !ReferenceEquals(_currentStar, dest) &&
                 Camera.TryProject(_currentStar.PositionLightYears, Width, Height, out PointF originScreen, out _))
             {
-                using var pathPen = new Pen(Color.FromArgb(140, 120, 210, 255), 1.2f)
-                {
-                    DashStyle = DashStyle.Dash
-                };
-                g.DrawLine(pathPen, originScreen, destScreen);
+                g.DrawLine(_trajectoryPen, originScreen, destScreen);
             }
         }
     }
@@ -742,23 +766,16 @@ public sealed class StarViewportPanel : Panel
         float boxWidth = 178f;
         float boxHeight = 26f + SpectralColorMapper.LegendEntries.Count * rowHeight;
 
-        using var bgBrush = new SolidBrush(Color.FromArgb(150, 12, 16, 28));
-        using var borderPen = new Pen(Color.FromArgb(90, 100, 130, 180));
-        using var titleFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-        using var itemFont = new Font("Segoe UI", 8.25f, FontStyle.Regular);
-        using var textBrush = new SolidBrush(Color.FromArgb(220, 220, 235, 250));
-        using var swatchBrush = new SolidBrush(Color.White);
-
-        g.FillRectangle(bgBrush, boxX, boxY, boxWidth, boxHeight);
-        g.DrawRectangle(borderPen, boxX, boxY, boxWidth, boxHeight);
-        g.DrawString("Spectral Classes", titleFont, textBrush, boxX + 8f, boxY + 6f);
+        g.FillRectangle(_overlayBgBrush, boxX, boxY, boxWidth, boxHeight);
+        g.DrawRectangle(_overlayBorderPen, boxX, boxY, boxWidth, boxHeight);
+        g.DrawString("Spectral Classes", _legendTitleFont, _overlayTextBrush, boxX + 8f, boxY + 6f);
 
         float y = boxY + 25f;
         foreach ((_, string label, Color color) in SpectralColorMapper.LegendEntries)
         {
-            swatchBrush.Color = color;
-            g.FillEllipse(swatchBrush, boxX + 10f, y + 3f, 9f, 9f);
-            g.DrawString(label, itemFont, textBrush, boxX + 25f, y);
+            _coreBrush.Color = color;
+            g.FillEllipse(_coreBrush, boxX + 10f, y + 3f, 9f, 9f);
+            g.DrawString(label, _labelFont, _overlayTextBrush, boxX + 25f, y);
             y += rowHeight;
         }
     }
@@ -774,22 +791,16 @@ public sealed class StarViewportPanel : Panel
             return;
         }
 
-        using var bgBrush = new SolidBrush(Color.FromArgb(150, 12, 16, 28));
-        using var borderPen = new Pen(Color.FromArgb(90, 100, 130, 180));
-        using var titleFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-        using var textFont = new Font("Consolas", 8f, FontStyle.Regular);
-        using var textBrush = new SolidBrush(Color.FromArgb(210, 200, 220, 245));
-
-        g.FillRectangle(bgBrush, boxX, boxY, boxWidth, boxHeight);
-        g.DrawRectangle(borderPen, boxX, boxY, boxWidth, boxHeight);
-        g.DrawString("Controls (Mouse / Keyboard)", titleFont, textBrush, boxX + 8f, boxY + 6f);
+        g.FillRectangle(_overlayBgBrush, boxX, boxY, boxWidth, boxHeight);
+        g.DrawRectangle(_overlayBorderPen, boxX, boxY, boxWidth, boxHeight);
+        g.DrawString("Controls (Mouse / Keyboard)", _legendTitleFont, _overlayTextBrush, boxX + 8f, boxY + 6f);
         g.DrawString(
             "Scan : Left-Drag / Arrow Keys\n" +
             "Pan  : Right-Drag / WASD + Q/E\n" +
             "Zoom : Mouse Wheel / + - PgUp/Dn\n" +
             "Reset: R key or Reset View",
-            textFont,
-            textBrush,
+            _controlsFont,
+            _overlayTextBrush,
             boxX + 8f,
             boxY + 26f);
     }
@@ -801,15 +812,12 @@ public sealed class StarViewportPanel : Panel
             return;
         }
 
-        using var pen = new Pen(Color.FromArgb(80, 100, 180, 255), 1f);
-        g.DrawLine(pen, originScreen.X - 10f, originScreen.Y, originScreen.X + 10f, originScreen.Y);
-        g.DrawLine(pen, originScreen.X, originScreen.Y - 10f, originScreen.X, originScreen.Y + 10f);
+        g.DrawLine(_originPen, originScreen.X - 10f, originScreen.Y, originScreen.X + 10f, originScreen.Y);
+        g.DrawLine(_originPen, originScreen.X, originScreen.Y - 10f, originScreen.X, originScreen.Y + 10f);
     }
 
     private void DrawHudOverlay(Graphics g, int visibleCount)
     {
-        using var font = new Font("Consolas", 9.5f);
-        using var brush = new SolidBrush(Color.FromArgb(200, 170, 200, 240));
         string filterMode = _properNamesOnly ? "Proper Names Only" : "All Stars";
         int totalInMode = _properNamesOnly ? _starCollection?.ProperNamedCount ?? 0 : _starCollection?.Count ?? 0;
         string flightState = _animator.IsAnimating && _animator.DestinationStar is not null
@@ -818,7 +826,7 @@ public sealed class StarViewportPanel : Panel
         string hud =
             $"Visible: {visibleCount:N0} / {totalInMode:N0} ({filterMode})   |   " +
             $"Cam Dist: {Camera.Distance:F1} ly   |   System: {_currentStar?.DisplayName ?? "Free"}{flightState}";
-        g.DrawString(hud, font, brush, 14f, Height - 28f);
+        g.DrawString(hud, _hudFont, _hudBrush, 14f, Height - 28f);
     }
 
     private readonly record struct ProjectedStar(
