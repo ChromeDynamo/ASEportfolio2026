@@ -60,6 +60,10 @@ public class MainForm : Form
             SetCurrentStar(arrivedStar);
             AdvanceAutopilotQueue();
         };
+        _viewport.RouteGuidanceStatusChanged += (_, message) =>
+        {
+            _routeStatusLabel.Text = message;
+        };
         _viewport.FlightModeChanged += (_, active) =>
         {
             if (_flightModeCheckBox is not null && _flightModeCheckBox.Checked != active)
@@ -636,6 +640,14 @@ public class MainForm : Form
             return;
         }
 
+        if (_viewport.FlightMode)
+        {
+            _autopilotQueue.Clear();
+            _viewport.EngageSpaceshipRouteAutopilot();
+            _viewport.Focus();
+            return;
+        }
+
         _autopilotQueue.Clear();
         for (int i = 1; i < _viewport.PlannedRoute.Count; i++)
         {
@@ -654,8 +666,8 @@ public class MainForm : Form
         }
 
         Star nextHop = _autopilotQueue.Dequeue();
-        _routeStatusLabel.Text = $"Auto-Pilot: jumping to {nextHop.DisplayName} ({_autopilotQueue.Count} hop(s) left)...";
-        _viewport.FlyToStar(nextHop);
+        _routeStatusLabel.Text = $"True Auto-Pilot: aligning corridor to {nextHop.DisplayName} ({_autopilotQueue.Count} hop(s) left)...";
+        _viewport.FlyToStar(nextHop, alignCameraToCorridor: true);
     }
 
     private void ClearPlannedRoute()

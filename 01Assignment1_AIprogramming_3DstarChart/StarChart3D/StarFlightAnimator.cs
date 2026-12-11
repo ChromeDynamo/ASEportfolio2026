@@ -4,7 +4,7 @@ namespace StarChart3D;
 
 /// <summary>
 /// Drives smooth frame-rate-independent 3D camera flight animations toward an initial star system
-/// or between two stars using cubic ease-in-out interpolation.
+/// or along shortest-arc aligned autopilot jump corridors between stars.
 /// </summary>
 public sealed class StarFlightAnimator
 {
@@ -17,6 +17,7 @@ public sealed class StarFlightAnimator
     private float _startPitch;
     private float _endPitch;
     private bool _interpolateAngles;
+    private bool _useWarpFovEffect;
     private float _durationSeconds;
     private float _elapsedSeconds;
 
@@ -45,9 +46,6 @@ public sealed class StarFlightAnimator
     /// <summary>
     /// Starts an introductory 3D fly-in animation from deep space toward the initial star system.
     /// </summary>
-    /// <param name="initialStar">The initial star system to approach (typically Sol).</param>
-    /// <param name="camera">Camera whose pose will be animated.</param>
-    /// <param name="durationSeconds">Animation duration in seconds.</param>
     public void StartIntroApproach(Star initialStar, Camera3D camera, float durationSeconds = 3.2f)
     {
         ArgumentNullException.ThrowIfNull(initialStar);
@@ -63,26 +61,26 @@ public sealed class StarFlightAnimator
         _startPitch = 0.65f;
         _endPitch = 0.32f;
         _interpolateAngles = true;
+        _useWarpFovEffect = false;
         _durationSeconds = Math.Max(0.4f, durationSeconds);
         _elapsedSeconds = 0f;
         IsAnimating = true;
         CurrentVelocityLightYearsPerSec = Vector3.Zero;
 
+        camera.FieldOfViewDegrees = 60f;
         camera.SetPose(_startTarget, _startYaw, _startPitch, _startDistance);
     }
 
     /// <summary>
-    /// Starts a smooth 3D flight animation from the camera's current focal point to <paramref name="destination"/>.
+    /// Starts a smooth 3D flight animation from the camera's current focal point to <paramref name="destination"/>,
+    /// optionally taking over yaw/pitch via shortest-arc interpolation to look down the jump corridor.
     /// </summary>
-    /// <param name="destination">Target star to travel to.</param>
-    /// <param name="camera">Camera whose pose will be animated.</param>
-    /// <param name="arrivalDistanceLightYears">Orbit distance upon arrival.</param>
-    /// <param name="durationSeconds">Animation duration in seconds.</param>
     public void StartFlightToStar(
         Star destination,
         Camera3D camera,
         float arrivalDistanceLightYears = 8.5f,
-        float durationSeconds = 2.4f)
+        float durationSeconds = 2.4f,
+        bool alignCameraToCorridor = false)
     {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(camera);
@@ -93,10 +91,29 @@ public sealed class StarFlightAnimator
         _startDistance = camera.Distance;
         _endDistance = arrivalDistanceLightYears;
         _startYaw = camera.Yaw;
-        _endYaw = camera.Yaw;
         _startPitch = camera.Pitch;
-        _endPitch = camera.Pitch;
-        _interpolateAngles = false;
+
+        Vector3 travel = _endTarget - _startTarget;
+        float travelLen = travel.Length();
+        if (alignCameraToCorridor && travelLen > 0.05f)
+        {
+            Vector3 dir = travel / travelLen;
+            float targetYaw = MathF.Atan2(-dir.Y, -dir.X);
+            float targetPitch = Math.Clamp(-MathF.Asin(Math.Clamp(dir.Z, -0.98f, 0.98f)) + 0.22f, -1.35f, 1.35f);
+
+            _endYaw = _startYaw + WrapAngleRadians(targetYaw - _startYaw);
+            _endPitch = targetPitch;
+            _interpolateAngles = true;
+            _useWarpFovEffect = true;
+        }
+        else
+        {
+            _endYaw = camera.Yaw;
+            _endPitch = camera.Pitch;
+            _interpolateAngles = false;
+            _useWarpFovEffect = false;
+        }
+
         _durationSeconds = Math.Max(0.4f, durationSeconds);
         _elapsedSeconds = 0f;
         IsAnimating = true;
@@ -104,20 +121,22 @@ public sealed class StarFlightAnimator
     }
 
     /// <summary>
-    /// Cancels any active flight animation cleanly.
+    /// Cancels any active flight animation cleanly and restores standard FOV.
     /// </summary>
-    public void Cancel()
+    public void Cancel(Camera3D? camera = null)
     {
         IsAnimating = false;
+        _useWarpFovEffect = false;
         CurrentVelocityLightYearsPerSec = Vector3.Zero;
+        if (camera is not null)
+        {
+            camera.FieldOfViewDegrees = 60f;
+        }
     }
 
     /// <summary>
     /// Advances the active flight animation by <paramref name="deltaSeconds"/> and updates <paramref name="camera"/>.
     /// </summary>
-    /// <param name="deltaSeconds">Elapsed time since the previous frame in seconds.</param>
-    /// <param name="camera">Camera to update.</param>
-    /// <returns><c>true</c> on the exact frame the animation finishes; otherwise <c>false</c>.</returns>
     public bool Update(float deltaSeconds, Camera3D camera)
     {
         if (!IsAnimating || deltaSeconds <= 0f)
@@ -135,6 +154,11 @@ public sealed class StarFlightAnimator
         float yaw = _interpolateAngles ? float.Lerp(_startYaw, _endYaw, eased) : camera.Yaw;
         float pitch = _interpolateAngles ? float.Lerp(_startPitch, _endPitch, eased) : camera.Pitch;
 
+        if (_useWarpFovEffect)
+        {
+            camera.FieldOfViewDegrees = 60f + 8.5f * MathF.Sin(MathF.PI * t);
+        }
+
         camera.SetPose(target, yaw, pitch, distance);
 
         Vector3 nextEye = camera.EyePosition;
@@ -143,11 +167,23 @@ public sealed class StarFlightAnimator
         if (_elapsedSeconds >= _durationSeconds)
         {
             IsAnimating = false;
+            _useWarpFovEffect = false;
+            camera.FieldOfViewDegrees = 60f;
             CurrentVelocityLightYearsPerSec = Vector3.Zero;
             return true;
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Normalizes an angular delta into [-pi, pi] so camera yaw always rotates along the shortest arc.
+    /// </summary>
+    public static float WrapAngleRadians(float delta)
+    {
+        while (delta > MathF.PI) delta -= MathF.Tau;
+        while (delta < -MathF.PI) delta += MathF.Tau;
+        return delta;
     }
 
     private static float EaseInOutCubic(float t) =>

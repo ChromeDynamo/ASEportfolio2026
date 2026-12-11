@@ -182,4 +182,71 @@ public static class RoutePlanner
 
     private static double Distance((double X, double Y, double Z) a, (double X, double Y, double Z) b) =>
         Math.Sqrt(DistanceSquared(a, b));
+
+    /// <summary>
+    /// Finds the closest leg on <paramref name="waypoints"/> to <paramref name="positionLightYears"/>
+    /// and returns the next waypoint index if within <paramref name="captureRadiusLightYears"/>.
+    /// </summary>
+    public static bool TryFindContactWaypoint(
+        IReadOnlyList<Star> waypoints,
+        System.Numerics.Vector3 positionLightYears,
+        float captureRadiusLightYears,
+        out int nextWaypointIndex,
+        out float distanceToRouteLightYears)
+    {
+        nextWaypointIndex = -1;
+        distanceToRouteLightYears = float.MaxValue;
+
+        if (waypoints is null || waypoints.Count < 2 || captureRadiusLightYears <= 0f)
+        {
+            return false;
+        }
+
+        float bestDistSq = float.MaxValue;
+        int bestSegmentIndex = -1;
+        float bestSegmentT = 0f;
+
+        for (int i = 0; i < waypoints.Count - 1; i++)
+        {
+            System.Numerics.Vector3 a = waypoints[i].PositionLightYears;
+            System.Numerics.Vector3 b = waypoints[i + 1].PositionLightYears;
+            float distSq = DistancePointToSegmentSquared(positionLightYears, a, b, out float t);
+            if (distSq < bestDistSq)
+            {
+                bestDistSq = distSq;
+                bestSegmentIndex = i;
+                bestSegmentT = t;
+            }
+        }
+
+        distanceToRouteLightYears = MathF.Sqrt(bestDistSq);
+        if (bestSegmentIndex < 0 || distanceToRouteLightYears > captureRadiusLightYears)
+        {
+            return false;
+        }
+
+        nextWaypointIndex = bestSegmentT > 0.92f && bestSegmentIndex + 2 < waypoints.Count
+            ? bestSegmentIndex + 2
+            : bestSegmentIndex + 1;
+        return true;
+    }
+
+    private static float DistancePointToSegmentSquared(
+        System.Numerics.Vector3 p,
+        System.Numerics.Vector3 a,
+        System.Numerics.Vector3 b,
+        out float t)
+    {
+        System.Numerics.Vector3 ab = b - a;
+        float lenSq = ab.LengthSquared();
+        if (lenSq < 1e-6f)
+        {
+            t = 0f;
+            return System.Numerics.Vector3.DistanceSquared(p, a);
+        }
+
+        t = Math.Clamp(System.Numerics.Vector3.Dot(p - a, ab) / lenSq, 0f, 1f);
+        System.Numerics.Vector3 closest = a + ab * t;
+        return System.Numerics.Vector3.DistanceSquared(p, closest);
+    }
 }

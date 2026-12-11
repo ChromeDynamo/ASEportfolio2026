@@ -1203,4 +1203,20 @@ public static double? EstimateTemperatureKelvin(double? colorIndex)
 2. **Cached GDI+ Pens/Brushes in `SpaceshipModel3D`:** Moved polygon fill brushes, edge pens, and thruster plume pens out of `Render` into cached fields disposed via `DisposeResources()`.
 3. **Dynamic FOV & Chase Lag Feedback:** Smoothly widening `Camera.FieldOfViewDegrees` from `60°` to `69°` and banking the chase-camera up vector during turns provides clear visual speed/turning feedback without jarring jumps.
 4. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded (**0 warnings, 0 errors**) and `StarChart3D.Tests` passed **32 / 32**.
+
+---
+
+### Commit 7 — True Auto-Pilot Camera Takeover & Spaceship Route-Contact Guidance
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 21 — Implement Corridor-Aligned Auto-Pilot Camera and Proximity Route-Contact Follow
+> Update `StarFlightAnimator.cs` so Auto-Pilot takes over camera yaw, pitch, distance, and FOV smoothly along the shortest angular arc looking down each jump corridor; add `RoutePlanner.TryFindContactWaypoint` and `SpaceshipFlightController.SteerToward` so flying the 3D spaceship within 2.5 ly of any planned route leg automatically locks on and follows the remaining waypoints.
+
+#### Engineering Critique & Decisions
+1. **Shortest-Arc Yaw Unwrapping (`WrapAngleRadians`):** Simply calling `float.Lerp(startYaw, targetYaw, eased)` causes the camera to spin >180° the wrong direction across `±π`. Normalizing the delta into `[-π, π]` guarantees the autopilot camera always slews via the shortest angular path.
+2. **Segment Contact vs. Waypoint-Only Proximity:** Checking point-to-segment distance across every leg `[W_i, W_{i+1}]` (clamping projection `t` to `[0, 1]`) allows the spaceship to intercept and join a route anywhere along a jump corridor—not just right at a star node—while `t > 0.92f` avoids turning backward toward a waypoint already passed.
+3. **Manual Override Cooldown:** Pressing any steering/stop key immediately breaks route lock and starts a 2.5-second re-capture cooldown so the ship is never immediately re-trapped by the corridor while turning away.
+4. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded (**0 warnings, 0 errors**) and `StarChart3D.Tests` passed **32 / 32**.
 3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.

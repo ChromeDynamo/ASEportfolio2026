@@ -13,10 +13,15 @@ namespace StarChart3D;
 public sealed class StarViewportPanel : Panel
 {
     private const int MaxLabelsPerFrame = 85;
+    private const float RouteCaptureRadiusLy = 2.5f;
+    private const float WaypointArrivalRadiusLy = 1.6f;
 
     private StarCollection? _starCollection;
     private Star? _currentStar;
     private IReadOnlyList<Star>? _plannedRoute;
+    private bool _routeGuidanceLocked;
+    private int _routeGuidanceWaypointIndex = -1;
+    private float _routeCaptureCooldownSeconds;
     private bool _properNamesOnly;
     private bool _showStarNames = true;
     private bool _showSpaceDust = true;
@@ -82,6 +87,11 @@ public sealed class StarViewportPanel : Panel
     /// Occurs when 6-DOF spaceship flight mode is engaged or disengaged.
     /// </summary>
     public event EventHandler<bool>? FlightModeChanged;
+
+    /// <summary>
+    /// Occurs when spaceship route-contact guidance engages, advances waypoints, or disengages.
+    /// </summary>
+    public event EventHandler<string>? RouteGuidanceStatusChanged;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="StarViewportPanel"/> class.
@@ -162,6 +172,9 @@ public sealed class StarViewportPanel : Panel
         set
         {
             _plannedRoute = value;
+            _routeGuidanceLocked = false;
+            _routeGuidanceWaypointIndex = -1;
+            _routeCaptureCooldownSeconds = 0f;
             Invalidate();
         }
     }
@@ -267,12 +280,16 @@ public sealed class StarViewportPanel : Panel
 
             if (value)
             {
-                _animator.Cancel();
+                _animator.Cancel(Camera);
                 _shipController.Engage(Camera);
+                _routeGuidanceLocked = false;
+                _routeGuidanceWaypointIndex = -1;
                 EnsureFrameTimerRunning();
             }
             else
             {
+                _routeGuidanceLocked = false;
+                _routeGuidanceWaypointIndex = -1;
                 _shipController.Disengage(Camera);
                 _shipModel.ClearVfx();
                 UpdateTimerActivity();
@@ -297,10 +314,12 @@ public sealed class StarViewportPanel : Panel
     }
 
     /// <summary>
-    /// Smoothly animates the 3D camera from its current target to <paramref name="destination"/>.
+    /// Smoothly animates the 3D camera from its current target to <paramref name="destination"/>,
+    /// optionally aligning the camera down the jump corridor for true autopilot camera takeover.
     /// </summary>
     /// <param name="destination">Destination star to travel to.</param>
-    public void FlyToStar(Star destination)
+    /// <param name="alignCameraToCorridor">If true, smoothly slews yaw/pitch/FOV along the flight corridor.</param>
+    public void FlyToStar(Star destination, bool alignCameraToCorridor = false)
     {
         ArgumentNullException.ThrowIfNull(destination);
         if (_shipController.IsActive)
@@ -308,8 +327,32 @@ public sealed class StarViewportPanel : Panel
             FlightMode = false;
         }
         float jumpDistance = Vector3.Distance(Camera.Target, destination.PositionLightYears);
-        float duration = Math.Clamp(1.2f + jumpDistance * 0.035f, 1.3f, 3.6f);
-        _animator.StartFlightToStar(destination, Camera, arrivalDistanceLightYears: 8.5f, durationSeconds: duration);
+        float duration = Math.Clamp(1.3f + jumpDistance * 0.038f, 1.4f, 3.8f);
+        float arrivalDist = alignCameraToCorridor ? 7.0f : 8.5f;
+        _animator.StartFlightToStar(destination, Camera, arrivalDist, duration, alignCameraToCorridor);
+        EnsureFrameTimerRunning();
+        Invalidate();
+    }
+
+    /// <summary>
+    /// Engages spaceship route-guidance lock onto waypoint #1 of the active <see cref="PlannedRoute"/>.
+    /// </summary>
+    public void EngageSpaceshipRouteAutopilot()
+    {
+        if (_plannedRoute is null || _plannedRoute.Count < 2)
+        {
+            return;
+        }
+
+        if (!_shipController.IsActive)
+        {
+            FlightMode = true;
+        }
+
+        _routeGuidanceLocked = true;
+        _routeGuidanceWaypointIndex = 1;
+        _routeCaptureCooldownSeconds = 0f;
+        RouteGuidanceStatusChanged?.Invoke(this, $"AUTO-PILOT LOCK -> {_plannedRoute[1].DisplayName}");
         EnsureFrameTimerRunning();
         Invalidate();
     }
@@ -323,7 +366,7 @@ public sealed class StarViewportPanel : Panel
         {
             FlightMode = false;
         }
-        _animator.Cancel();
+        _animator.Cancel(Camera);
         Camera.Reset();
         if (_currentStar is not null)
         {
@@ -396,7 +439,7 @@ public sealed class StarViewportPanel : Panel
         bool shiftHeld = (ModifierKeys & Keys.Shift) == Keys.Shift;
         if (e.Button == MouseButtons.Right || e.Button == MouseButtons.Middle || (e.Button == MouseButtons.Left && shiftHeld))
         {
-            _animator.Cancel();
+            _animator.Cancel(Camera);
             _isPanning = true;
             Cursor = Cursors.SizeAll;
         }
@@ -657,7 +700,7 @@ public sealed class StarViewportPanel : Panel
 
         if (_shipController.IsActive)
         {
-            _shipController.Update(deltaSeconds, _pressedKeys, Camera);
+            UpdateFlightWithRouteGuidance(deltaSeconds);
             _shipModel.UpdateVfx(deltaSeconds, _shipController);
             changed = true;
         }
@@ -715,7 +758,7 @@ public sealed class StarViewportPanel : Panel
                       _pressedKeys.Contains(Keys.Q) || _pressedKeys.Contains(Keys.E);
         if (panKey)
         {
-            _animator.Cancel();
+            _animator.Cancel(Camera);
         }
 
         if (_pressedKeys.Contains(Keys.A)) { Camera.Pan(-panStep, 0f); changed = true; }
@@ -745,6 +788,83 @@ public sealed class StarViewportPanel : Panel
         Keys.W or Keys.A or Keys.S or Keys.D or Keys.Q or Keys.E or
         Keys.Oemplus or Keys.OemMinus or Keys.Add or Keys.Subtract or
         Keys.PageUp or Keys.PageDown or Keys.Space or Keys.X or Keys.Back;
+
+    private void UpdateFlightWithRouteGuidance(float deltaSeconds)
+    {
+        if (_routeCaptureCooldownSeconds > 0f)
+        {
+            _routeCaptureCooldownSeconds = Math.Max(0f, _routeCaptureCooldownSeconds - deltaSeconds);
+        }
+
+        bool manualOverride = _pressedKeys.Any(k => k is
+            Keys.W or Keys.A or Keys.S or Keys.D or Keys.Q or Keys.E or
+            Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.X or Keys.Back);
+
+        if (_routeGuidanceLocked && manualOverride)
+        {
+            _routeGuidanceLocked = false;
+            _routeCaptureCooldownSeconds = 2.5f;
+            RouteGuidanceStatusChanged?.Invoke(this, "Route guidance released (manual steering).");
+        }
+
+        if (!_routeGuidanceLocked &&
+            _routeCaptureCooldownSeconds <= 0f &&
+            _plannedRoute is { Count: >= 2 } &&
+            RoutePlanner.TryFindContactWaypoint(_plannedRoute, _shipController.Position, RouteCaptureRadiusLy, out int nextIdx, out _))
+        {
+            _routeGuidanceLocked = true;
+            _routeGuidanceWaypointIndex = nextIdx;
+            RouteGuidanceStatusChanged?.Invoke(this, $"Route contact! Auto-following -> {_plannedRoute[nextIdx].DisplayName}");
+        }
+
+        if (_routeGuidanceLocked &&
+            _plannedRoute is not null &&
+            _routeGuidanceWaypointIndex >= 0 &&
+            _routeGuidanceWaypointIndex < _plannedRoute.Count)
+        {
+            Star targetWp = _plannedRoute[_routeGuidanceWaypointIndex];
+            float distToWp = Vector3.Distance(_shipController.Position, targetWp.PositionLightYears);
+
+            if (distToWp <= WaypointArrivalRadiusLy)
+            {
+                _currentStar = targetWp;
+                FlightArrived?.Invoke(this, targetWp);
+                _routeGuidanceWaypointIndex++;
+
+                if (_routeGuidanceWaypointIndex >= _plannedRoute.Count)
+                {
+                    _routeGuidanceLocked = false;
+                    _routeCaptureCooldownSeconds = 3.0f;
+                    _shipController.SteerToward(targetWp.PositionLightYears, deltaSeconds, 0.05f, false, Camera);
+                    RouteGuidanceStatusChanged?.Invoke(this, $"Arrived at route destination: {targetWp.DisplayName}!");
+                }
+                else
+                {
+                    Star nextWp = _plannedRoute[_routeGuidanceWaypointIndex];
+                    RouteGuidanceStatusChanged?.Invoke(this, $"Waypoint reached! Steering -> {nextWp.DisplayName}");
+                    _shipController.SteerToward(nextWp.PositionLightYears, deltaSeconds, 0.85f, true, Camera);
+                }
+                return;
+            }
+
+            bool boost = distToWp > 7.0f;
+            float throttle = distToWp > 4.0f ? 0.85f : 0.45f;
+            _shipController.SteerToward(targetWp.PositionLightYears, deltaSeconds, throttle, boost, Camera);
+            return;
+        }
+
+        _shipGuidanceCleanupIfNeeded();
+        _shipController.Update(deltaSeconds, _pressedKeys, Camera);
+    }
+
+    private void _shipGuidanceCleanupIfNeeded()
+    {
+        if (_routeGuidanceLocked)
+        {
+            _routeGuidanceLocked = false;
+            _routeGuidanceWaypointIndex = -1;
+        }
+    }
 
     private void BuildProjectedStars()
     {
@@ -1067,11 +1187,13 @@ public sealed class StarViewportPanel : Panel
         g.FillRectangle(_overlayBgBrush, barX, barY, barWidth, barHeight);
         g.DrawRectangle(_overlayBorderPen, barX, barY, barWidth, barHeight);
 
-        string boostTag = _shipController.IsBoosting ? " [BOOST]" : string.Empty;
+        string boostTag = _routeGuidanceLocked
+            ? " [ROUTE LOCK]"
+            : (_shipController.IsBoosting ? " [BOOST]" : string.Empty);
         g.DrawString(
             $"SPEED: {_shipController.CurrentSpeed:F1} ly/s{boostTag}",
             _legendTitleFont,
-            _shipController.IsBoosting ? _highlightBrush : _overlayTextBrush,
+            (_shipController.IsBoosting || _routeGuidanceLocked) ? _highlightBrush : _overlayTextBrush,
             barX + 10f,
             barY + 6f);
 
@@ -1083,6 +1205,15 @@ public sealed class StarViewportPanel : Panel
         if (fillW > 1f)
         {
             g.FillRectangle(_coreBrush, barX + 11f, barY + 28f, fillW, 8f);
+        }
+
+        if (_plannedRoute is { Count: >= 2 })
+        {
+            string navMsg = _routeGuidanceLocked && _routeGuidanceWaypointIndex >= 0 && _routeGuidanceWaypointIndex < _plannedRoute.Count
+                ? $"ROUTE LOCK -> #{_routeGuidanceWaypointIndex}: {_plannedRoute[_routeGuidanceWaypointIndex].DisplayName} " +
+                  $"({Vector3.Distance(_shipController.Position, _plannedRoute[_routeGuidanceWaypointIndex].PositionLightYears):F1} ly)  [Steer to break]"
+                : "ROUTE ACTIVE — Fly within 2.5 ly of route corridor to auto-follow";
+            g.DrawString(navMsg, _controlsFont, _highlightBrush, cx - 220f, barY + barHeight + 6f);
         }
     }
 
