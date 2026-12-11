@@ -3,14 +3,19 @@ using System.Numerics;
 namespace StarChart3D;
 
 /// <summary>
-/// Represents a 3D perspective camera orbiting or scanning around a target position in light-years.
-/// Uses an equatorial world-up convention (+Z toward the North Celestial Pole).
+/// Represents a 3D perspective camera supporting both Sol-centered orbit/pan navigation
+/// and full 6-DOF spaceship chase-cam poses in light-years.
 /// </summary>
 public sealed class Camera3D
 {
     private const float MinDistanceLightYears = 0.5f;
     private const float MaxDistanceLightYears = 2500f;
     private const float MaxPitchRadians = 1.48f; // ~85 degrees to prevent pole gimbal flip
+
+    private bool _useCustomPose;
+    private Vector3 _customEye;
+    private Vector3 _customForward = Vector3.UnitX;
+    private Vector3 _customUp = Vector3.UnitZ;
 
     /// <summary>
     /// Gets or sets the 3D focal target position in light-years (defaults to Sol at origin).
@@ -38,24 +43,38 @@ public sealed class Camera3D
     public float FieldOfViewDegrees { get; set; } = 60f;
 
     /// <summary>
-    /// Gets the computed world-space eye position of the camera in light-years.
+    /// Gets the active world-space eye position of the camera in light-years.
     /// </summary>
-    public Vector3 EyePosition => Target + BackwardVector * Distance;
+    public Vector3 EyePosition => _useCustomPose ? _customEye : Target + BackwardVector * Distance;
 
     /// <summary>
-    /// Gets the normalized direction vector pointing from the camera toward <see cref="Target"/>.
+    /// Gets the active normalized forward direction vector of the camera.
     /// </summary>
-    public Vector3 Forward => -BackwardVector;
+    public Vector3 Forward => _useCustomPose ? _customForward : -BackwardVector;
 
     /// <summary>
-    /// Gets the normalized right-hand axis of the camera view plane.
+    /// Gets the active normalized right-hand axis of the camera view plane.
     /// </summary>
-    public Vector3 Right => Vector3.Normalize(Vector3.Cross(Forward, Vector3.UnitZ));
+    public Vector3 Right
+    {
+        get
+        {
+            GetBasis(out _, out _, out Vector3 right, out _);
+            return right;
+        }
+    }
 
     /// <summary>
-    /// Gets the normalized upward axis of the camera view plane.
+    /// Gets the active normalized upward axis of the camera view plane.
     /// </summary>
-    public Vector3 Up => Vector3.Normalize(Vector3.Cross(Right, Forward));
+    public Vector3 Up
+    {
+        get
+        {
+            GetBasis(out _, out _, out _, out Vector3 up);
+            return up;
+        }
+    }
 
     private Vector3 BackwardVector
     {
@@ -70,12 +89,50 @@ public sealed class Camera3D
     }
 
     /// <summary>
+    /// Computes the orthonormal camera basis vectors and eye position for the current frame.
+    /// </summary>
+    public void GetBasis(out Vector3 eye, out Vector3 forward, out Vector3 right, out Vector3 up)
+    {
+        if (_useCustomPose)
+        {
+            eye = _customEye;
+            forward = _customForward;
+            right = Vector3.Normalize(Vector3.Cross(forward, _customUp));
+            up = Vector3.Normalize(Vector3.Cross(right, forward));
+            return;
+        }
+
+        forward = -BackwardVector;
+        eye = Target - forward * Distance;
+        right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitZ));
+        up = Vector3.Normalize(Vector3.Cross(right, forward));
+    }
+
+    /// <summary>
+    /// Overrides the camera with an arbitrary 6-DOF pose (used in spaceship flight mode).
+    /// </summary>
+    public void SetCustomPose(Vector3 eyePosition, Vector3 forward, Vector3 up)
+    {
+        _useCustomPose = true;
+        _customEye = eyePosition;
+        _customForward = Vector3.Normalize(forward);
+        _customUp = Vector3.Normalize(up);
+    }
+
+    /// <summary>
+    /// Restores standard orbit/pan mode centered on <see cref="Target"/>.
+    /// </summary>
+    public void ClearCustomPose()
+    {
+        _useCustomPose = false;
+    }
+
+    /// <summary>
     /// Adjusts yaw and pitch angles for orbit/scan rotation while clamping pitch away from gimbal poles.
     /// </summary>
-    /// <param name="deltaYawRadians">Horizontal rotation delta in radians.</param>
-    /// <param name="deltaPitchRadians">Vertical rotation delta in radians.</param>
     public void Rotate(float deltaYawRadians, float deltaPitchRadians)
     {
+        _useCustomPose = false;
         Yaw += deltaYawRadians;
         Pitch = Math.Clamp(Pitch + deltaPitchRadians, -MaxPitchRadians, MaxPitchRadians);
     }
@@ -83,7 +140,6 @@ public sealed class Camera3D
     /// <summary>
     /// Scales the camera distance exponentially for smooth zoom across wide astronomical ranges.
     /// </summary>
-    /// <param name="zoomFactor">Multiplier applied to <see cref="Distance"/> (values &lt; 1 zoom in, &gt; 1 zoom out).</param>
     public void ZoomByFactor(float zoomFactor)
     {
         if (zoomFactor <= 0f || float.IsNaN(zoomFactor))
@@ -97,12 +153,11 @@ public sealed class Camera3D
     /// <summary>
     /// Translates the camera target in screen-relative right/up and forward directions.
     /// </summary>
-    /// <param name="rightDelta">Movement along camera <see cref="Right"/> axis in light-years.</param>
-    /// <param name="upDelta">Movement along camera <see cref="Up"/> axis in light-years.</param>
-    /// <param name="forwardDelta">Movement along camera <see cref="Forward"/> axis in light-years.</param>
     public void Pan(float rightDelta, float upDelta, float forwardDelta = 0f)
     {
-        Target += Right * rightDelta + Up * upDelta + Forward * forwardDelta;
+        _useCustomPose = false;
+        GetBasis(out _, out Vector3 forward, out Vector3 right, out Vector3 up);
+        Target += right * rightDelta + up * upDelta + forward * forwardDelta;
     }
 
     /// <summary>
@@ -110,6 +165,7 @@ public sealed class Camera3D
     /// </summary>
     public void Reset()
     {
+        _useCustomPose = false;
         Target = Vector3.Zero;
         Yaw = 0.6f;
         Pitch = 0.35f;
@@ -119,12 +175,9 @@ public sealed class Camera3D
     /// <summary>
     /// Sets the camera target, orientation, and distance while enforcing safe pitch and distance bounds.
     /// </summary>
-    /// <param name="target">Focal target position in light-years.</param>
-    /// <param name="yaw">Horizontal yaw angle in radians.</param>
-    /// <param name="pitch">Vertical pitch angle in radians (clamped within ±85°).</param>
-    /// <param name="distance">Orbit distance in light-years.</param>
     public void SetPose(Vector3 target, float yaw, float pitch, float distance)
     {
+        _useCustomPose = false;
         Target = target;
         Yaw = yaw;
         Pitch = Math.Clamp(pitch, -MaxPitchRadians, MaxPitchRadians);
@@ -134,12 +187,6 @@ public sealed class Camera3D
     /// <summary>
     /// Projects a 3D world position (in light-years) onto 2D viewport screen coordinates.
     /// </summary>
-    /// <param name="worldPosition">3D position in light-years.</param>
-    /// <param name="viewportWidth">Viewport width in pixels.</param>
-    /// <param name="viewportHeight">Viewport height in pixels.</param>
-    /// <param name="screenPoint">Resulting 2D pixel position when visible.</param>
-    /// <param name="depthLightYears">Positive depth in front of the camera in light-years.</param>
-    /// <returns><c>true</c> if the point lies in front of the near plane and inside padded screen bounds; otherwise <c>false</c>.</returns>
     public bool TryProject(
         Vector3 worldPosition,
         int viewportWidth,
@@ -155,11 +202,9 @@ public sealed class Camera3D
             return false;
         }
 
-        Vector3 forward = Forward;
-        Vector3 right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitZ));
-        Vector3 up = Vector3.Normalize(Vector3.Cross(right, forward));
+        GetBasis(out Vector3 eye, out Vector3 forward, out Vector3 right, out Vector3 up);
 
-        Vector3 delta = worldPosition - EyePosition;
+        Vector3 delta = worldPosition - eye;
         float camZ = Vector3.Dot(delta, forward);
         if (camZ <= 0.1f)
         {

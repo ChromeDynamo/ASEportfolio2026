@@ -80,9 +80,7 @@ public sealed class SpaceDustField
             return;
         }
 
-        Vector3 forward = camera.Forward;
-        Vector3 right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitZ));
-        Vector3 up = Vector3.Normalize(Vector3.Cross(right, forward));
+        camera.GetBasis(out _, out Vector3 forward, out Vector3 right, out Vector3 up);
 
         float fovRadians = camera.FieldOfViewDegrees * (MathF.PI / 180f);
         float focalLength = (viewportHeight * 0.5f) / MathF.Tan(fovRadians * 0.5f);

@@ -1043,4 +1043,52 @@ private Star? PickStarAt(Point location)
 - **Explanation:**
   - **Filter Interaction:** `_currentStar` remains `Gl 65A` (so the cyan reticle still marks your orbital position and the Local Stars list updates to show the 8 nearest proper-named neighbours around `Gl 65A`), while `StarCollection.GetStars(true)` hides the unnamed star dots from 3D projection and `PickStarAt` until you turn the filter off or fly to a proper-named star.
   - **Drag vs. Click Guard:** `OnMouseDown` records `_mouseDownPosition`, and `OnMouseUp` only invokes `PickStarAt` and `FlyToStar` if the left mouse button moved `<= 4` pixels in both X and Y (`Math.Abs(e.X - _mouseDownPosition.X) <= 4 && Math.Abs(e.Y - _mouseDownPosition.Y) <= 4`). Any camera orbit drag skips picking completely.
+
+---
+
+## Feature 4 — Additional Facilities (`feature4-additional-facilities`)
+
+### Commit 1 — Elite-Style 6-DOF Spaceship Flight & 3D Starfighter Model
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 15 — Build 3D Spaceship Model and 6-DOF Quaternion Free-Flight Mode
+> Implement an Elite-inspired 3D spaceship flight extension: update `Camera3D.cs` to support custom 6-DOF chase-camera poses, create `SpaceshipFlightController.cs` (quaternion pitch/yaw/roll physics, throttle, boost) and `SpaceshipModel3D.cs` (3D starfighter mesh with back-face culling, painter's sorting, directional shading, and thruster plumes), and add a Flight Mode toggle + Flight HUD in `StarViewportPanel.cs` and `MainForm.cs`.
+
+#### Generated Code (`SpaceshipFlightController.cs` & `SpaceshipModel3D.cs` excerpts)
+```csharp
+// SpaceshipFlightController.cs (quaternion 6-DOF attitude & chase camera)
+if (pitchInput != 0f || yawInput != 0f || rollInput != 0f)
+{
+    Quaternion deltaRot =
+        Quaternion.CreateFromAxisAngle(Vector3.UnitZ, yawInput * TurnRateRadPerSec * deltaSeconds) *
+        Quaternion.CreateFromAxisAngle(-Vector3.UnitY, pitchInput * TurnRateRadPerSec * deltaSeconds) *
+        Quaternion.CreateFromAxisAngle(Vector3.UnitX, rollInput * RollRateRadPerSec * deltaSeconds);
+
+    Orientation = Quaternion.Normalize(Orientation * deltaRot);
+}
+
+IsBoosting = pressedKeys.Contains(Keys.Space);
+float targetSpeed = Throttle * MaxCruiseSpeedLyPerSec * (IsBoosting ? BoostMultiplier : 1f);
+CurrentSpeed = float.Lerp(CurrentSpeed, targetSpeed, Math.Clamp(deltaSeconds * 6f, 0f, 1f));
+Velocity = Forward * CurrentSpeed;
+Position += Velocity * deltaSeconds;
+```
+
+```csharp
+// SpaceshipModel3D.cs (back-face culling + flat shading + painter sort)
+Vector3 normal = Vector3.Cross(vb - va, vc - va);
+if (normal.LengthSquared() < 1e-8f) continue;
+normal = Vector3.Normalize(normal);
+
+Vector3 center = (va + vb + vc) / 3f;
+if (Vector3.Dot(normal, eye - center) <= 0f) continue; // Back-face culling
+```
+
+#### Engineering Critique & Decisions
+1. **Why Quaternions Instead of Euler Angles (`Yaw`/`Pitch`/`Roll`):** Orbit mode (`Camera3D`) clamps pitch to `±85°`, which is fine for orbiting a chart but ruins spaceflight loops and barrel rolls. Using `Quaternion` multiplication in the ship's local frame eliminates gimbal lock at the celestial poles and keeps `Quaternion.Normalize` drift-free.
+2. **Seamless Orbit ↔ Flight Camera Handoff:** `SpaceshipFlightController.Engage` constructs the initial ship rotation matrix directly from the active `Camera3D` basis vectors (`Forward`, `-Right`, `Up`), preventing any jarring camera snap when pressing `F`.
+3. **WinForms `Space` Key Guard:** In `ProcessCmdKey`, `Keys.Space` is intercepted when `FlightMode` is active so pressing Spacebar engages thruster boost even if a toolbar button briefly held focus.
+4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
 3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.

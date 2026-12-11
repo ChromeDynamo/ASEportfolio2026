@@ -13,6 +13,7 @@ public class MainForm : Form
     private readonly CheckBox _properNamesOnlyCheckBox;
     private readonly CheckBox _showNamesCheckBox;
     private readonly CheckBox _showDustCheckBox;
+    private readonly CheckBox _flightModeCheckBox;
     private readonly Button _replayIntroButton;
     private readonly Button _resetViewButton;
     private readonly Panel _navPanel;
@@ -31,8 +32,8 @@ public class MainForm : Form
     public MainForm()
     {
         Text = "3D Star Chart - ASE Component 1";
-        Size = new Size(1280, 800);
-        MinimumSize = new Size(960, 600);
+        Size = new Size(1380, 820);
+        MinimumSize = new Size(1060, 620);
         BackColor = Color.FromArgb(6, 8, 16);
         ForeColor = Color.White;
         StartPosition = FormStartPosition.CenterScreen;
@@ -46,6 +47,13 @@ public class MainForm : Form
             StarCollection = _starCollection
         };
         _viewport.FlightArrived += (_, arrivedStar) => SetCurrentStar(arrivedStar);
+        _viewport.FlightModeChanged += (_, active) =>
+        {
+            if (_flightModeCheckBox is not null && _flightModeCheckBox.Checked != active)
+            {
+                _flightModeCheckBox.Checked = active;
+            }
+        };
 
         _topBar = new Panel
         {
@@ -131,6 +139,26 @@ public class MainForm : Form
         _showDustCheckBox.CheckedChanged += (_, _) =>
         {
             _viewport.ShowSpaceDust = _showDustCheckBox.Checked;
+            _viewport.Focus();
+        };
+
+        _flightModeCheckBox = new CheckBox
+        {
+            Dock = DockStyle.Right,
+            Appearance = Appearance.Button,
+            Width = 108,
+            FlatStyle = FlatStyle.Flat,
+            TextAlign = ContentAlignment.MiddleCenter,
+            BackColor = Color.FromArgb(30, 48, 74),
+            ForeColor = Color.Cyan,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Text = "Flight Mode (F)"
+        };
+        _flightModeCheckBox.FlatAppearance.BorderColor = Color.FromArgb(80, 140, 200);
+        _flightModeCheckBox.FlatAppearance.CheckedBackColor = Color.FromArgb(20, 110, 145);
+        _flightModeCheckBox.CheckedChanged += (_, _) =>
+        {
+            _viewport.FlightMode = _flightModeCheckBox.Checked;
             _viewport.Focus();
         };
 
@@ -280,6 +308,7 @@ public class MainForm : Form
         _topBar.Controls.Add(_properNamesOnlyCheckBox);
         _topBar.Controls.Add(_showNamesCheckBox);
         _topBar.Controls.Add(_showDustCheckBox);
+        _topBar.Controls.Add(_flightModeCheckBox);
         _topBar.Controls.Add(_replayIntroButton);
         _topBar.Controls.Add(_resetViewButton);
 
@@ -354,7 +383,8 @@ public class MainForm : Form
         if (!_datasetComboBox.DroppedDown)
         {
             Keys key = keyData & Keys.KeyCode;
-            if (key is Keys.Left or Keys.Right or Keys.Up or Keys.Down)
+            if (key is Keys.Left or Keys.Right or Keys.Up or Keys.Down ||
+                (_viewport.FlightMode && key == Keys.Space))
             {
                 if (_viewport.HandleCameraKeyDown(key))
                 {

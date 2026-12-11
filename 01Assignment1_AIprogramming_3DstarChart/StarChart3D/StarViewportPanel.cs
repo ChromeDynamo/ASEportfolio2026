@@ -24,6 +24,8 @@ public sealed class StarViewportPanel : Panel
 
     private readonly StarFlightAnimator _animator = new();
     private readonly SpaceDustField _dustField = new();
+    private readonly SpaceshipFlightController _shipController = new();
+    private readonly SpaceshipModel3D _shipModel = new();
     private readonly HashSet<Keys> _pressedKeys = [];
     private readonly Timer _frameTimer;
     private readonly Stopwatch _frameClock = Stopwatch.StartNew();
@@ -64,6 +66,11 @@ public sealed class StarViewportPanel : Panel
     /// Occurs when the user clicks directly on a star in the 3D viewport.
     /// </summary>
     public event EventHandler<Star>? StarClicked;
+
+    /// <summary>
+    /// Occurs when 6-DOF spaceship flight mode is engaged or disengaged.
+    /// </summary>
+    public event EventHandler<bool>? FlightModeChanged;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="StarViewportPanel"/> class.
@@ -189,6 +196,38 @@ public sealed class StarViewportPanel : Panel
     }
 
     /// <summary>
+    /// Gets or sets a value indicating whether 6-DOF Elite-style spaceship free-flight mode is active.
+    /// </summary>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool FlightMode
+    {
+        get => _shipController.IsActive;
+        set
+        {
+            if (_shipController.IsActive == value)
+            {
+                return;
+            }
+
+            if (value)
+            {
+                _animator.Cancel();
+                _shipController.Engage(Camera);
+                EnsureFrameTimerRunning();
+            }
+            else
+            {
+                _shipController.Disengage(Camera);
+                UpdateTimerActivity();
+            }
+
+            FlightModeChanged?.Invoke(this, _shipController.IsActive);
+            Invalidate();
+        }
+    }
+
+    /// <summary>
     /// Plays the introductory 3D approach animation toward the specified initial star system.
     /// </summary>
     /// <param name="initialStar">Initial star system (typically Sol).</param>
@@ -208,6 +247,10 @@ public sealed class StarViewportPanel : Panel
     public void FlyToStar(Star destination)
     {
         ArgumentNullException.ThrowIfNull(destination);
+        if (_shipController.IsActive)
+        {
+            FlightMode = false;
+        }
         float jumpDistance = Vector3.Distance(Camera.Target, destination.PositionLightYears);
         float duration = Math.Clamp(1.2f + jumpDistance * 0.035f, 1.3f, 3.6f);
         _animator.StartFlightToStar(destination, Camera, arrivalDistanceLightYears: 8.5f, durationSeconds: duration);
@@ -220,6 +263,10 @@ public sealed class StarViewportPanel : Panel
     /// </summary>
     public void ResetCamera()
     {
+        if (_shipController.IsActive)
+        {
+            FlightMode = false;
+        }
         _animator.Cancel();
         Camera.Reset();
         if (_currentStar is not null)
@@ -237,6 +284,12 @@ public sealed class StarViewportPanel : Panel
     /// <returns><c>true</c> if the key is mapped to a camera action; otherwise <c>false</c>.</returns>
     public bool HandleCameraKeyDown(Keys keyCode)
     {
+        if (keyCode == Keys.F)
+        {
+            FlightMode = !FlightMode;
+            return true;
+        }
+
         if (keyCode == Keys.R)
         {
             ResetCamera();
@@ -435,7 +488,16 @@ public sealed class StarViewportPanel : Panel
 
         if (_showSpaceDust)
         {
-            _dustField.Render(g, Camera, Width, Height, _animator.CurrentVelocityLightYearsPerSec);
+            Vector3 dustVelocity = _shipController.IsActive
+                ? _shipController.Velocity
+                : _animator.CurrentVelocityLightYearsPerSec;
+            _dustField.Render(g, Camera, Width, Height, dustVelocity);
+        }
+
+        if (_shipController.IsActive)
+        {
+            _shipModel.Render(g, _shipController, Camera, Width, Height);
+            DrawFlightHud(g);
         }
 
         if (_showStarNames)
@@ -490,7 +552,7 @@ public sealed class StarViewportPanel : Panel
 
     private void UpdateTimerActivity()
     {
-        if (!_showSpaceDust && !_animator.IsAnimating && _pressedKeys.Count == 0 && _frameTimer.Enabled)
+        if (!_shipController.IsActive && !_showSpaceDust && !_animator.IsAnimating && _pressedKeys.Count == 0 && _frameTimer.Enabled)
         {
             _frameTimer.Stop();
         }
@@ -504,20 +566,28 @@ public sealed class StarViewportPanel : Panel
 
         bool changed = false;
 
-        if (_animator.IsAnimating)
+        if (_shipController.IsActive)
         {
-            bool arrived = _animator.Update(deltaSeconds, Camera);
+            _shipController.Update(deltaSeconds, _pressedKeys, Camera);
             changed = true;
-            if (arrived && _animator.DestinationStar is { } dest)
-            {
-                _currentStar = dest;
-                FlightArrived?.Invoke(this, dest);
-            }
         }
-
-        if (_pressedKeys.Count > 0)
+        else
         {
-            changed |= ApplyKeyboardMovement();
+            if (_animator.IsAnimating)
+            {
+                bool arrived = _animator.Update(deltaSeconds, Camera);
+                changed = true;
+                if (arrived && _animator.DestinationStar is { } dest)
+                {
+                    _currentStar = dest;
+                    FlightArrived?.Invoke(this, dest);
+                }
+            }
+
+            if (_pressedKeys.Count > 0)
+            {
+                changed |= ApplyKeyboardMovement();
+            }
         }
 
         Vector3 currentEye = Camera.EyePosition;
@@ -583,7 +653,7 @@ public sealed class StarViewportPanel : Panel
         Keys.Left or Keys.Right or Keys.Up or Keys.Down or
         Keys.W or Keys.A or Keys.S or Keys.D or Keys.Q or Keys.E or
         Keys.Oemplus or Keys.OemMinus or Keys.Add or Keys.Subtract or
-        Keys.PageUp or Keys.PageDown;
+        Keys.PageUp or Keys.PageDown or Keys.Space or Keys.X or Keys.Back;
 
     private void BuildProjectedStars()
     {
@@ -593,10 +663,7 @@ public sealed class StarViewportPanel : Panel
             return;
         }
 
-        Vector3 eye = Camera.EyePosition;
-        Vector3 forward = Camera.Forward;
-        Vector3 right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitZ));
-        Vector3 up = Vector3.Normalize(Vector3.Cross(right, forward));
+        Camera.GetBasis(out Vector3 eye, out Vector3 forward, out Vector3 right, out Vector3 up);
 
         float fovRadians = Camera.FieldOfViewDegrees * (MathF.PI / 180f);
         float focalLength = (Height * 0.5f) / MathF.Tan(fovRadians * 0.5f);
@@ -793,16 +860,65 @@ public sealed class StarViewportPanel : Panel
 
         g.FillRectangle(_overlayBgBrush, boxX, boxY, boxWidth, boxHeight);
         g.DrawRectangle(_overlayBorderPen, boxX, boxY, boxWidth, boxHeight);
-        g.DrawString("Controls (Mouse / Keyboard)", _legendTitleFont, _overlayTextBrush, boxX + 8f, boxY + 6f);
         g.DrawString(
-            "Scan : Left-Drag / Arrow Keys\n" +
-            "Pan  : Right-Drag / WASD + Q/E\n" +
-            "Zoom : Mouse Wheel / + - PgUp/Dn\n" +
-            "Reset: R key or Reset View",
+            _shipController.IsActive ? "Flight Controls (6-DOF)" : "Controls (Mouse / Keyboard)",
+            _legendTitleFont,
+            _overlayTextBrush,
+            boxX + 8f,
+            boxY + 6f);
+        g.DrawString(
+            _shipController.IsActive
+                ? "Pitch/Yaw: WASD / Arrow Keys\n" +
+                  "Roll     : Q / E\n" +
+                  "Throttle : +/-  | Boost: Space\n" +
+                  "Stop: X  | Exit Flight: F / R"
+                : "Scan : Left-Drag / Arrow Keys\n" +
+                  "Pan  : Right-Drag / WASD + Q/E\n" +
+                  "Zoom : Mouse Wheel / + - PgUp/Dn\n" +
+                  "Flight: F  | Reset: R",
             _controlsFont,
             _overlayTextBrush,
             boxX + 8f,
             boxY + 26f);
+    }
+
+    private void DrawFlightHud(Graphics g)
+    {
+        float cx = Width * 0.5f;
+        float cy = Height * 0.5f;
+
+        // Forward aiming reticle
+        g.DrawEllipse(_reticlePen, cx - 18f, cy - 18f, 36f, 36f);
+        g.DrawLine(_originPen, cx - 28f, cy, cx - 12f, cy);
+        g.DrawLine(_originPen, cx + 12f, cy, cx + 28f, cy);
+        g.DrawLine(_originPen, cx, cy - 28f, cx, cy - 12f);
+
+        // Throttle & speed bar at top-center
+        const float barWidth = 220f;
+        const float barHeight = 46f;
+        float barX = cx - barWidth * 0.5f;
+        const float barY = 12f;
+
+        g.FillRectangle(_overlayBgBrush, barX, barY, barWidth, barHeight);
+        g.DrawRectangle(_overlayBorderPen, barX, barY, barWidth, barHeight);
+
+        string boostTag = _shipController.IsBoosting ? " [BOOST]" : string.Empty;
+        g.DrawString(
+            $"SPEED: {_shipController.CurrentSpeed:F1} ly/s{boostTag}",
+            _legendTitleFont,
+            _shipController.IsBoosting ? _highlightBrush : _overlayTextBrush,
+            barX + 10f,
+            barY + 6f);
+
+        float fillW = (barWidth - 20f) * _shipController.Throttle;
+        g.DrawRectangle(_overlayBorderPen, barX + 10f, barY + 27f, barWidth - 20f, 10f);
+        _coreBrush.Color = _shipController.IsBoosting
+            ? Color.FromArgb(220, 255, 190, 90)
+            : Color.FromArgb(200, 95, 215, 255);
+        if (fillW > 1f)
+        {
+            g.FillRectangle(_coreBrush, barX + 11f, barY + 28f, fillW, 8f);
+        }
     }
 
     private void DrawOriginCrosshair(Graphics g)
@@ -820,9 +936,11 @@ public sealed class StarViewportPanel : Panel
     {
         string filterMode = _properNamesOnly ? "Proper Names Only" : "All Stars";
         int totalInMode = _properNamesOnly ? _starCollection?.ProperNamedCount ?? 0 : _starCollection?.Count ?? 0;
-        string flightState = _animator.IsAnimating && _animator.DestinationStar is not null
-            ? $"   |   Approaching {_animator.DestinationStar.DisplayName} ({_animator.Progress * 100f:F0}%)"
-            : string.Empty;
+        string flightState = _shipController.IsActive
+            ? $"   |   FLIGHT MODE ({_shipController.CurrentSpeed:F1} ly/s)"
+            : (_animator.IsAnimating && _animator.DestinationStar is not null
+                ? $"   |   Approaching {_animator.DestinationStar.DisplayName} ({_animator.Progress * 100f:F0}%)"
+                : string.Empty);
         string hud =
             $"Visible: {visibleCount:N0} / {totalInMode:N0} ({filterMode})   |   " +
             $"Cam Dist: {Camera.Distance:F1} ly   |   System: {_currentStar?.DisplayName ?? "Free"}{flightState}";
