@@ -117,6 +117,14 @@ public sealed class SpaceshipFlightController
     }
 
     /// <summary>
+    /// Adjusts ship throttle by <paramref name="delta"/> clamped to [0, 1].
+    /// </summary>
+    public void AdjustThrottle(float delta)
+    {
+        Throttle = Math.Clamp(Throttle + delta, 0f, 1f);
+    }
+
+    /// <summary>
     /// Smoothly aligns the ship's nose toward a 3D target point and sets speed for autopilot guidance.
     /// </summary>
     public void SteerToward(Vector3 targetWorldPos, float deltaSeconds, float desiredThrottle, bool boost, Camera3D camera)

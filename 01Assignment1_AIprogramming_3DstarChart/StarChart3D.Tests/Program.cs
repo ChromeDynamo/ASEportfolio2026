@@ -157,6 +157,13 @@ internal static class Program
 
         float wrapped = StarFlightAnimator.WrapAngleRadians(3.1f - (-3.1f));
         AssertTrue(Math.Abs(wrapped) < 0.2f, "StarFlightAnimator wraps yaw delta across ±π along shortest arc.");
+
+        var ship = new SpaceshipFlightController();
+        ship.Engage(new Camera3D());
+        ship.AdjustThrottle(0.5f);
+        AssertNear(0.75, ship.Throttle, 0.01, "AdjustThrottle increases throttle cleanly.");
+        ship.AdjustThrottle(5.0f);
+        AssertNear(1.0, ship.Throttle, 0.001, "AdjustThrottle clamps maximum throttle at 1.0.");
     }
 
     private static void AssertTrue(bool condition, string label)

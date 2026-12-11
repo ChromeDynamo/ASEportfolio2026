@@ -15,17 +15,21 @@ public sealed class StarViewportPanel : Panel
     private const int MaxLabelsPerFrame = 85;
     private const float RouteCaptureRadiusLy = 2.5f;
     private const float WaypointArrivalRadiusLy = 1.6f;
+    private const float ProximitySystemRadiusLy = 2.2f;
 
     private StarCollection? _starCollection;
     private Star? _currentStar;
+    private Star? _compassTargetStar;
     private IReadOnlyList<Star>? _plannedRoute;
     private bool _routeGuidanceLocked;
     private int _routeGuidanceWaypointIndex = -1;
     private float _routeCaptureCooldownSeconds;
+    private float _proximityScanCooldownSeconds;
     private bool _properNamesOnly;
     private bool _showStarNames = true;
     private bool _showSpaceDust = true;
     private bool _showSectorGrid = true;
+    private bool _showOverlays = true;
     private readonly StarRenderCache _renderCache = new();
     private readonly List<ProjectedStar> _projectedBuffer = new(2048);
     private readonly List<ProjectedStar> _dimStarsBuffer = new(8192);
@@ -38,6 +42,7 @@ public sealed class StarViewportPanel : Panel
     private readonly StarFlightAnimator _animator = new();
     private readonly SpaceDustField _dustField = new();
     private readonly SectorGridRenderer _sectorGrid = new();
+    private readonly ScannerRadarRenderer _scannerRadar = new();
     private readonly SpaceshipFlightController _shipController = new();
     private readonly SpaceshipModel3D _shipModel = new();
     private readonly HashSet<Keys> _pressedKeys = [];
@@ -92,6 +97,11 @@ public sealed class StarViewportPanel : Panel
     /// Occurs when spaceship route-contact guidance engages, advances waypoints, or disengages.
     /// </summary>
     public event EventHandler<string>? RouteGuidanceStatusChanged;
+
+    /// <summary>
+    /// Occurs when HUD/legend overlay visibility is toggled with the <c>H</c> key.
+    /// </summary>
+    public event EventHandler<bool>? OverlaysVisibilityChanged;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="StarViewportPanel"/> class.
@@ -264,6 +274,41 @@ public sealed class StarViewportPanel : Panel
     }
 
     /// <summary>
+    /// Gets or sets a value indicating whether HUD legends, telemetry, and radar overlays are visible.
+    /// </summary>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool ShowOverlays
+    {
+        get => _showOverlays;
+        set
+        {
+            if (_showOverlays == value)
+            {
+                return;
+            }
+            _showOverlays = value;
+            OverlaysVisibilityChanged?.Invoke(this, _showOverlays);
+            Invalidate();
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets an optional compass target star highlighted by an off-screen directional indicator.
+    /// </summary>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Star? CompassTargetStar
+    {
+        get => _compassTargetStar;
+        set
+        {
+            _compassTargetStar = value;
+            Invalidate();
+        }
+    }
+
+    /// <summary>
     /// Gets or sets a value indicating whether 6-DOF Elite-style spaceship free-flight mode is active.
     /// </summary>
     [Browsable(false)]
@@ -395,6 +440,12 @@ public sealed class StarViewportPanel : Panel
             return true;
         }
 
+        if (keyCode == Keys.H)
+        {
+            ShowOverlays = !ShowOverlays;
+            return true;
+        }
+
         if (keyCode == Keys.R)
         {
             ResetCamera();
@@ -511,6 +562,13 @@ public sealed class StarViewportPanel : Panel
         }
 
         float steps = e.Delta / 120f;
+        if (_shipController.IsActive)
+        {
+            _shipController.AdjustThrottle(steps * 0.08f);
+            Invalidate();
+            return;
+        }
+
         float factor = MathF.Pow(0.88f, steps);
         Camera.ZoomByFactor(factor);
         Invalidate();
@@ -623,7 +681,10 @@ public sealed class StarViewportPanel : Panel
         if (_shipController.IsActive)
         {
             _shipModel.Render(g, _shipController, Camera, Width, Height, (float)_frameClock.Elapsed.TotalSeconds);
-            DrawFlightHud(g);
+            if (_showOverlays)
+            {
+                DrawFlightHud(g);
+            }
         }
 
         if (_showStarNames)
@@ -631,9 +692,24 @@ public sealed class StarViewportPanel : Panel
             DrawStarLabels(g);
         }
 
-        DrawSpectralLegend(g);
-        DrawControlsLegend(g);
-        DrawHudOverlay(g, _projectedBuffer.Count);
+        if (_showOverlays)
+        {
+            Star? targetStar = ResolveActiveCompassTarget();
+            if (targetStar is not null)
+            {
+                DrawOffScreenTargetArrow(g, targetStar);
+            }
+
+            Vector3 radarOrigin = _shipController.IsActive ? _shipController.Position : Camera.Target;
+            _scannerRadar.Render(g, Camera, _renderCache, _properNamesOnly, radarOrigin, targetStar ?? _currentStar, Width, Height);
+            DrawSpectralLegend(g);
+            DrawControlsLegend(g);
+            DrawHudOverlay(g, _projectedBuffer.Count);
+        }
+        else
+        {
+            g.DrawString("HUD hidden (Press H to restore)", _controlsFont, _hudBrush, 14f, Height - 26f);
+        }
     }
 
     /// <inheritdoc />
@@ -666,6 +742,7 @@ public sealed class StarViewportPanel : Panel
             _routePen.Dispose();
             _routeNodePen.Dispose();
             _sectorGrid.DisposeResources();
+            _scannerRadar.DisposeResources();
             _shipModel.DisposeResources();
         }
         base.Dispose(disposing);
@@ -855,6 +932,37 @@ public sealed class StarViewportPanel : Panel
 
         _shipGuidanceCleanupIfNeeded();
         _shipController.Update(deltaSeconds, _pressedKeys, Camera);
+        UpdateFreeFlightProximity(deltaSeconds);
+    }
+
+    private void UpdateFreeFlightProximity(float deltaSeconds)
+    {
+        _proximityScanCooldownSeconds -= deltaSeconds;
+        if (_proximityScanCooldownSeconds > 0f)
+        {
+            return;
+        }
+
+        _proximityScanCooldownSeconds = 0.20f;
+        ReadOnlySpan<StarRenderCache.Entry> entries = _renderCache.GetEntries(_properNamesOnly);
+        float bestDistSq = ProximitySystemRadiusLy * ProximitySystemRadiusLy;
+        Star? nearest = null;
+
+        for (int i = 0; i < entries.Length; i++)
+        {
+            float distSq = Vector3.DistanceSquared(_shipController.Position, entries[i].PositionLy);
+            if (distSq < bestDistSq)
+            {
+                bestDistSq = distSq;
+                nearest = entries[i].Star;
+            }
+        }
+
+        if (nearest is not null && !ReferenceEquals(nearest, _currentStar))
+        {
+            _currentStar = nearest;
+            FlightArrived?.Invoke(this, nearest);
+        }
     }
 
     private void _shipGuidanceCleanupIfNeeded()
@@ -1153,18 +1261,100 @@ public sealed class StarViewportPanel : Panel
             boxY + 6f);
         g.DrawString(
             _shipController.IsActive
-                ? "Pitch/Yaw: WASD / Arrow Keys\n" +
-                  "Roll     : Q / E\n" +
-                  "Throttle : +/-  | Boost: Space\n" +
-                  "Stop: X  | Exit Flight: F / R"
+                ? "Pitch/Yaw: WASD / Arrows | Roll: Q/E\n" +
+                  "Throttle : Wheel / +/-   | Boost: Space\n" +
+                  "Stop: X  | Grid: G | HUD: H\n" +
+                  "Exit Flight: F / R"
                 : "Scan : Left-Drag / Arrow Keys\n" +
                   "Pan  : Right-Drag / WASD + Q/E\n" +
-                  "Zoom : Mouse Wheel / + - PgUp/Dn\n" +
-                  "Flight: F  | Reset: R",
+                  "Zoom : Wheel / +- | Grid: G | HUD: H\n" +
+                  "Flight: F | Reset: R",
             _controlsFont,
             _overlayTextBrush,
             boxX + 8f,
             boxY + 26f);
+    }
+
+    private Star? ResolveActiveCompassTarget()
+    {
+        if (_routeGuidanceLocked &&
+            _plannedRoute is not null &&
+            _routeGuidanceWaypointIndex >= 0 &&
+            _routeGuidanceWaypointIndex < _plannedRoute.Count)
+        {
+            return _plannedRoute[_routeGuidanceWaypointIndex];
+        }
+
+        if (_animator.IsAnimating && _animator.DestinationStar is not null)
+        {
+            return _animator.DestinationStar;
+        }
+
+        if (_compassTargetStar is not null)
+        {
+            return _compassTargetStar;
+        }
+
+        return _plannedRoute is { Count: >= 2 } ? _plannedRoute[^1] : null;
+    }
+
+    private void DrawOffScreenTargetArrow(Graphics g, Star target)
+    {
+        Camera.GetBasis(out Vector3 eye, out Vector3 forward, out Vector3 right, out Vector3 up);
+        Vector3 delta = target.PositionLightYears - eye;
+        float distLy = delta.Length();
+        if (distLy < 0.2f)
+        {
+            return;
+        }
+
+        float camZ = Vector3.Dot(delta, forward);
+        float camX = Vector3.Dot(delta, right);
+        float camY = Vector3.Dot(delta, up);
+
+        float fovRadians = Camera.FieldOfViewDegrees * (MathF.PI / 180f);
+        float focalLength = (Height * 0.5f) / MathF.Tan(fovRadians * 0.5f);
+
+        // If on-screen in front of camera, no off-screen compass arrow needed.
+        if (camZ > 0.1f)
+        {
+            float sx = Width * 0.5f + (camX / camZ) * focalLength;
+            float sy = Height * 0.5f - (camY / camZ) * focalLength;
+            if (sx >= 24f && sx <= Width - 24f && sy >= 24f && sy <= Height - 24f)
+            {
+                return;
+            }
+        }
+
+        // Direction in camera view plane (works even when target is directly behind camera)
+        Vector2 dir2D = new(camX, -camY);
+        if (dir2D.LengthSquared() < 1e-5f)
+        {
+            dir2D = new Vector2(0f, -1f);
+        }
+        else
+        {
+            dir2D = Vector2.Normalize(dir2D);
+        }
+
+        float padX = Width * 0.5f - 36f;
+        float padY = Height * 0.5f - 44f;
+        float scaleX = Math.Abs(dir2D.X) > 1e-4f ? padX / Math.Abs(dir2D.X) : float.MaxValue;
+        float scaleY = Math.Abs(dir2D.Y) > 1e-4f ? padY / Math.Abs(dir2D.Y) : float.MaxValue;
+        float t = Math.Min(scaleX, scaleY);
+
+        PointF tip = new(Width * 0.5f + dir2D.X * t, Height * 0.5f + dir2D.Y * t);
+        Vector2 perp = new(-dir2D.Y, dir2D.X);
+        PointF leftWing = new(tip.X - dir2D.X * 14f + perp.X * 7f, tip.Y - dir2D.Y * 14f + perp.Y * 7f);
+        PointF rightWing = new(tip.X - dir2D.X * 14f - perp.X * 7f, tip.Y - dir2D.Y * 14f - perp.Y * 7f);
+
+        _coreBrush.Color = Color.FromArgb(225, 255, 212, 95);
+        g.FillPolygon(_coreBrush, [tip, leftWing, rightWing]);
+
+        string label = $"{target.DisplayName} ({distLy:F1} ly)";
+        float labelX = Math.Clamp(tip.X - 55f, 16f, Width - 160f);
+        float labelY = tip.Y > Height * 0.5f ? tip.Y - 26f : tip.Y + 10f;
+        g.DrawString(label, _controlsFont, _highlightBrush, labelX, labelY);
     }
 
     private void DrawFlightHud(Graphics g)

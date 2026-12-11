@@ -22,6 +22,7 @@ public class MainForm : Form
     private readonly CheckBox _showNamesCheckBox;
     private readonly CheckBox _showDustCheckBox;
     private readonly CheckBox _showGridCheckBox;
+    private readonly CheckBox _showHudCheckBox;
     private readonly CheckBox _flightModeCheckBox;
     private readonly Button _replayIntroButton;
     private readonly Button _resetViewButton;
@@ -35,6 +36,7 @@ public class MainForm : Form
     private readonly Panel _routePlannerCard;
     private readonly TextBox _searchTextBox;
     private readonly NumericUpDown _jumpRangeInput;
+    private readonly Button _goToStarButton;
     private readonly Button _planRouteButton;
     private readonly Button _autopilotButton;
     private readonly Button _clearRouteButton;
@@ -134,6 +136,12 @@ public class MainForm : Form
         _showGridCheckBox = CreateTopToggle("Grid (G)", true, checkedState =>
         {
             _viewport.ShowSectorGrid = checkedState;
+            _viewport.Focus();
+        });
+
+        _showHudCheckBox = CreateTopToggle("HUD (H)", true, checkedState =>
+        {
+            _viewport.ShowOverlays = checkedState;
             _viewport.Focus();
         });
 
@@ -296,19 +304,24 @@ public class MainForm : Form
             Font = new Font("Segoe UI", 9.25f)
         };
 
-        _planRouteButton = CreateCommandButton("Plan Route", 110, Color.FromArgb(30, 62, 102), Color.FromArgb(75, 130, 195));
-        _planRouteButton.Location = new Point(10, 66);
+        _goToStarButton = CreateCommandButton("Go To", 74, Color.FromArgb(42, 74, 118), Color.FromArgb(85, 145, 210));
+        _goToStarButton.Location = new Point(10, 66);
+        _goToStarButton.Height = 30;
+        _goToStarButton.Click += (_, _) => ExecuteGoToStar();
+
+        _planRouteButton = CreateCommandButton("Plan", 82, Color.FromArgb(30, 62, 102), Color.FromArgb(75, 130, 195));
+        _planRouteButton.Location = new Point(90, 66);
         _planRouteButton.Height = 30;
         _planRouteButton.Click += (_, _) => ExecutePlanRoute();
 
-        _autopilotButton = CreateCommandButton("True Auto-Pilot", 122, Color.FromArgb(20, 88, 86), Color.FromArgb(60, 165, 155));
-        _autopilotButton.Location = new Point(126, 66);
+        _autopilotButton = CreateCommandButton("Auto-Pilot", 106, Color.FromArgb(20, 88, 86), Color.FromArgb(60, 165, 155));
+        _autopilotButton.Location = new Point(178, 66);
         _autopilotButton.Height = 30;
         _autopilotButton.Enabled = false;
         _autopilotButton.Click += (_, _) => StartRouteAutopilot();
 
-        _clearRouteButton = CreateCommandButton("Clear", 98, Color.FromArgb(34, 40, 56), BorderSubtle);
-        _clearRouteButton.Location = new Point(254, 66);
+        _clearRouteButton = CreateCommandButton("Clear", 62, Color.FromArgb(34, 40, 56), BorderSubtle);
+        _clearRouteButton.Location = new Point(290, 66);
         _clearRouteButton.Height = 30;
         _clearRouteButton.Click += (_, _) =>
         {
@@ -329,6 +342,7 @@ public class MainForm : Form
         _routePlannerCard.Controls.Add(_searchTextBox);
         _routePlannerCard.Controls.Add(rangeLabel);
         _routePlannerCard.Controls.Add(_jumpRangeInput);
+        _routePlannerCard.Controls.Add(_goToStarButton);
         _routePlannerCard.Controls.Add(_planRouteButton);
         _routePlannerCard.Controls.Add(_autopilotButton);
         _routePlannerCard.Controls.Add(_clearRouteButton);
@@ -394,6 +408,13 @@ public class MainForm : Form
         {
             _routeStatusLabel.Text = message;
         };
+        _viewport.OverlaysVisibilityChanged += (_, visible) =>
+        {
+            if (_showHudCheckBox.Checked != visible)
+            {
+                _showHudCheckBox.Checked = visible;
+            }
+        };
 
         _navPanel.Controls.Add(_localStarsListView);
         _navPanel.Controls.Add(_routePlannerCard);
@@ -410,6 +431,7 @@ public class MainForm : Form
         _topBar.Controls.Add(_showNamesCheckBox);
         _topBar.Controls.Add(_showDustCheckBox);
         _topBar.Controls.Add(_showGridCheckBox);
+        _topBar.Controls.Add(_showHudCheckBox);
         _topBar.Controls.Add(_flightModeCheckBox);
         _topBar.Controls.Add(_replayIntroButton);
         _topBar.Controls.Add(_resetViewButton);
@@ -635,6 +657,34 @@ public class MainForm : Form
         _localStarsListView.EndUpdate();
     }
 
+    private void ExecuteGoToStar()
+    {
+        Star? destination = FindSearchTarget();
+        if (destination is null)
+        {
+            _routeStatusLabel.Text = $"Star '{_searchTextBox.Text.Trim()}' not found in dataset.";
+            return;
+        }
+
+        _autopilotQueue.Clear();
+        _viewport.CompassTargetStar = destination;
+        _viewport.FlyToStar(destination, alignCameraToCorridor: true);
+        _routeStatusLabel.Text = $"Direct flight -> {destination.DisplayName} ({destination.DistanceLightYears:F2} ly from Sol).";
+        _viewport.Focus();
+    }
+
+    private Star? FindSearchTarget()
+    {
+        string query = _searchTextBox.Text.Trim();
+        Star? destination = _starCollection.FindByName(query);
+        if (destination is null && !string.IsNullOrEmpty(query))
+        {
+            destination = _starCollection.GetStars(_properNamesOnlyCheckBox.Checked)
+                .FirstOrDefault(s => s.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase));
+        }
+        return destination;
+    }
+
     private void ExecutePlanRoute()
     {
         if (_currentStar is null)
@@ -643,12 +693,7 @@ public class MainForm : Form
         }
 
         string query = _searchTextBox.Text.Trim();
-        Star? destination = _starCollection.FindByName(query);
-        if (destination is null && !string.IsNullOrEmpty(query))
-        {
-            destination = _starCollection.GetStars(_properNamesOnlyCheckBox.Checked)
-                .FirstOrDefault(s => s.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase));
-        }
+        Star? destination = FindSearchTarget();
 
         if (destination is null)
         {
@@ -656,6 +701,8 @@ public class MainForm : Form
             _autopilotButton.Enabled = false;
             return;
         }
+
+        _viewport.CompassTargetStar = destination;
 
         double maxRange = (double)_jumpRangeInput.Value;
         PlannedRouteResult? result = RoutePlanner.FindRoute(
@@ -721,6 +768,7 @@ public class MainForm : Form
     {
         _autopilotQueue.Clear();
         _viewport.PlannedRoute = null;
+        _viewport.CompassTargetStar = null;
         _autopilotButton.Enabled = false;
         _routeStatusLabel.Text = "Enter a destination star and jump range.";
     }

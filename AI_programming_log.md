@@ -1234,4 +1234,19 @@ public static double? EstimateTemperatureKelvin(double? colorIndex)
 1. **Replacing WinForms Default White `ListView` Header:** Standard WinForms `ListView` ignores `BackColor` on column headers and renders a bright white OS header bar. Enabling `OwnerDraw = true` (`DrawColumnHeader`, `DrawItem`, `DrawSubItem`) delivers a consistent dark `#121A2A` aerospace aesthetic with spectral-coloured star names.
 2. **Resolving Commit 7's `CS8602` Warning:** Moved `_viewport.FlightArrived`, `FlightModeChanged`, and `RouteGuidanceStatusChanged` subscriptions after `_routeStatusLabel` and `_flightModeCheckBox` instantiation so the compiler verifies all referenced UI fields are non-null.
 3. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded with **0 warnings, 0 errors**, and `StarChart3D.Tests` passed **37 / 37** assertions.
+
+---
+
+### Commit 9 — Elite 3D Scanner Radar, Proximity Lock, Compass Arrow & HUD Polish (`ScannerRadarRenderer.cs`)
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 23 — Add Elite 3D Scanner Radar, Free-Flight Proximity Detection, Wheel Throttle, Direct Go-To, and HUD Toggle
+> Add `ScannerRadarRenderer.cs` for an Elite-style bottom-center 3D elliptical scanner radar with vertical star stalks, add throttled free-flight proximity detection (within 2.2 ly) to update the active system and local stars list while flying freely, render an off-screen directional compass arrow toward active targets, bind mouse wheel to throttle in Flight Mode, add a `Go To` button next to `Plan`, and add `H` / `HUD (H)` to toggle overlays cleanly.
+
+#### Engineering Critique & Decisions
+1. **Throttled Proximity Scanning (5 Hz vs. 60 Hz):** Scanning all 10,306 stars for nearest proximity every 16 ms during manual flight is unnecessary because stars are multiple light-years apart. Throttling `UpdateFreeFlightProximity` to 0.20 s intervals keeps CPU overhead near zero while still updating `ACTIVE STAR SYSTEM` and `LOCAL STARS` immediately upon flying close to a star.
+2. **Off-Screen Compass Projection Behind Camera:** When a target star lies behind the camera (`camZ <= 0.1`), perspective division `camX / camZ` inverts signs and flips the screen direction. Computing the border arrow direction directly from `(camX, -camY)` in camera view space guarantees the edge arrow always points the shortest turn toward the target star.
+3. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded (**0 warnings, 0 errors**) and `StarChart3D.Tests` passed **39 / 39** checks.
 3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.

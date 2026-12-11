@@ -58,6 +58,7 @@ An interactive `.NET 10` 3D Star Chart & Elite-inspired Spaceflight Simulation b
   - `SpaceshipModel3D.cs` — Low-poly Elite-style 3D starfighter mesh renderer with back-face culling, painter's sorting, directional shading, and thruster plumes.
   - `RoutePlanner.cs` — 3D spatial-hash-accelerated A* pathfinder computing optimal multi-hop routes within a configurable max jump range.
   - `SectorGridRenderer.cs` — 3D heliocentric equatorial sector grid (`10 / 25 / 50 / 100 ly` rings and cardinal RA axes).
+  - `ScannerRadarRenderer.cs` — Classic Elite-style 3D elliptical scanner radar with vertical star elevation stalks.
   - `StarTelemetry.cs` — Computes derived solar luminosity ratio ($L/L_\odot$), Ballesteros effective surface temperature (K), and catalogue cross-references.
   - `StarRenderCache.cs` — Precomputes light-year positions, resolved spectral colours, and label priority weights once per dataset load for high-FPS rendering.
   - `StarViewportPanel.cs` — Double-buffered 3D viewport with two-tier GDI+ star rasterization, cached label sizes, live FPS HUD, star click-picking, dust, sector grid, 3D spaceship rendering, and route-contact auto-guidance.
