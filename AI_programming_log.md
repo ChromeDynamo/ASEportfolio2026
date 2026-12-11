@@ -676,3 +676,51 @@ public static class SpectralColorMapper
 2. **B-V Color Index Fallback:** Stars lacking a spectral classification string fall back to `Star.ColorIndex` (`ci`) instead of losing colour differentiation.
 3. **Fixing `CS8602` Nullable Compiler Warnings:** Commit 2 produced two `CS8602` warnings in `MainForm.cs` because `_viewport` was assigned *after* checkbox `CheckedChanged` lambdas referenced `_viewport`. Moving `_viewport` initialization ahead of `_topBar` event wiring eliminates the nullable warnings cleanly.
 4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
+
+---
+
+### Commit 4 — Mouse & Keyboard Zoom, Pan, and Scan Controls
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature2-visualising-star-chart`
+
+#### Prompt 9 — Add Mouse and Keyboard Zoom, Pan, and Scan Controls
+> Add interactive mouse (left-drag scan/orbit, right/middle/shift-drag pan, mouse wheel zoom) and smooth keyboard controls (arrow keys scan, `WASD`/`QE` pan, `+`/`-`/`PgUp`/`PgDn` zoom, `R` reset view) in `StarViewportPanel.cs` and `MainForm.cs`, plus a Reset View button and on-screen controls legend.
+
+#### Generated Code (`StarViewportPanel.cs` input handlers & `MainForm.cs` `ProcessCmdKey`)
+```csharp
+// Continuous 60 Hz keyboard camera stepping in StarViewportPanel.cs
+private void OnInputTimerTick(object? sender, EventArgs e)
+{
+    if (_pressedKeys.Count == 0) { _inputTimer.Stop(); return; }
+
+    const float rotateStep = 0.032f;
+    float panStep = MathF.Max(0.12f, Camera.Distance * 0.022f);
+    bool changed = false;
+
+    if (_pressedKeys.Contains(Keys.Left))  { Camera.Rotate(-rotateStep, 0f); changed = true; }
+    if (_pressedKeys.Contains(Keys.Right)) { Camera.Rotate(rotateStep, 0f); changed = true; }
+    if (_pressedKeys.Contains(Keys.Up))    { Camera.Rotate(0f, rotateStep); changed = true; }
+    if (_pressedKeys.Contains(Keys.Down))  { Camera.Rotate(0f, -rotateStep); changed = true; }
+
+    if (_pressedKeys.Contains(Keys.A)) { Camera.Pan(-panStep, 0f); changed = true; }
+    if (_pressedKeys.Contains(Keys.D)) { Camera.Pan(panStep, 0f); changed = true; }
+    if (_pressedKeys.Contains(Keys.W)) { Camera.Pan(0f, panStep); changed = true; }
+    if (_pressedKeys.Contains(Keys.S)) { Camera.Pan(0f, -panStep); changed = true; }
+    if (_pressedKeys.Contains(Keys.E)) { Camera.Pan(0f, 0f, panStep); changed = true; }
+    if (_pressedKeys.Contains(Keys.Q)) { Camera.Pan(0f, 0f, -panStep); changed = true; }
+
+    if (_pressedKeys.Contains(Keys.Oemplus) || _pressedKeys.Contains(Keys.Add) || _pressedKeys.Contains(Keys.PageUp))
+        { Camera.ZoomByFactor(0.95f); changed = true; }
+    if (_pressedKeys.Contains(Keys.OemMinus) || _pressedKeys.Contains(Keys.Subtract) || _pressedKeys.Contains(Keys.PageDown))
+        { Camera.ZoomByFactor(1.052f); changed = true; }
+
+    if (changed) Invalidate();
+}
+```
+
+#### Engineering Critique & WinForms Bugs Avoided
+1. **Arrow Keys Swallowed by WinForms Focus Navigation:** Without overriding `IsInputKey` on `StarViewportPanel` and `ProcessCmdKey` on `MainForm`, pressing arrow keys moves focus between toolbar checkboxes/buttons instead of scanning the 3D chart. Handling `ProcessCmdKey` + returning focus to `_viewport` after toolbar clicks keeps keyboard navigation responsive at all times.
+2. **Stuttery OS Key-Repeat vs. 60 Hz Held-Key Timer:** Driving movement directly from `OnKeyDown` suffers from Windows' initial repeat delay (~500 ms) and cannot smoothly combine simultaneous keys (e.g., panning diagonally with `W+D` while zooming). Maintaining `_pressedKeys` with a 16 ms `Timer` (and clearing on `OnLostFocus`, plus proper timer disposal in `Dispose`) provides smooth motion.
+3. **Exponential vs. Linear Zoom:** Subtracting a fixed `Distance -= 5f` feels sluggish at 500 ly and overshoots below zero near 2 ly. Multiplicative scaling (`Distance * 0.88f` per wheel notch) keeps zoom speed perceptually uniform from 0.5 ly to 2,500 ly.
+4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.

@@ -10,6 +10,7 @@ public class MainForm : Form
     private readonly Label _statusLabel;
     private readonly CheckBox _properNamesOnlyCheckBox;
     private readonly CheckBox _showNamesCheckBox;
+    private readonly Button _resetViewButton;
     private readonly StarViewportPanel _viewport;
 
     /// <summary>
@@ -23,6 +24,7 @@ public class MainForm : Form
         BackColor = Color.FromArgb(6, 8, 16);
         ForeColor = Color.White;
         StartPosition = FormStartPosition.CenterScreen;
+        KeyPreview = true;
 
         _starCollection = StarCollection.LoadDefault();
 
@@ -49,6 +51,23 @@ public class MainForm : Form
             Font = new Font("Segoe UI", 9.5f, FontStyle.Regular)
         };
 
+        _resetViewButton = new Button
+        {
+            Dock = DockStyle.Right,
+            Width = 110,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(34, 42, 62),
+            ForeColor = Color.WhiteSmoke,
+            Font = new Font("Segoe UI", 9f),
+            Text = "Reset View (R)"
+        };
+        _resetViewButton.FlatAppearance.BorderColor = Color.FromArgb(70, 90, 130);
+        _resetViewButton.Click += (_, _) =>
+        {
+            _viewport.ResetCamera();
+            _viewport.Focus();
+        };
+
         _showNamesCheckBox = new CheckBox
         {
             Dock = DockStyle.Right,
@@ -59,7 +78,11 @@ public class MainForm : Form
             Font = new Font("Segoe UI", 9.5f),
             Text = "Show Star Names"
         };
-        _showNamesCheckBox.CheckedChanged += (_, _) => _viewport.ShowStarNames = _showNamesCheckBox.Checked;
+        _showNamesCheckBox.CheckedChanged += (_, _) =>
+        {
+            _viewport.ShowStarNames = _showNamesCheckBox.Checked;
+            _viewport.Focus();
+        };
 
         _properNamesOnlyCheckBox = new CheckBox
         {
@@ -75,16 +98,51 @@ public class MainForm : Form
         {
             _viewport.ProperNamesOnly = _properNamesOnlyCheckBox.Checked;
             UpdateStatusLabel();
+            _viewport.Focus();
         };
 
         _topBar.Controls.Add(_statusLabel);
         _topBar.Controls.Add(_properNamesOnlyCheckBox);
         _topBar.Controls.Add(_showNamesCheckBox);
+        _topBar.Controls.Add(_resetViewButton);
 
         Controls.Add(_viewport);
         Controls.Add(_topBar);
 
         UpdateStatusLabel();
+    }
+
+    /// <inheritdoc />
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        Keys key = keyData & Keys.KeyCode;
+        if (key is Keys.Left or Keys.Right or Keys.Up or Keys.Down)
+        {
+            if (_viewport.HandleCameraKeyDown(key))
+            {
+                return true;
+            }
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    /// <inheritdoc />
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (_viewport.HandleCameraKeyDown(e.KeyCode))
+        {
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+            return;
+        }
+        base.OnKeyDown(e);
+    }
+
+    /// <inheritdoc />
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        _viewport.HandleCameraKeyUp(e.KeyCode);
+        base.OnKeyUp(e);
     }
 
     private void UpdateStatusLabel()
