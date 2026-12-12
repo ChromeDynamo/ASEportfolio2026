@@ -421,3 +421,357 @@ public sealed class StarCollection
    - `Tau Ceti (unnamed in HYG proper): Tau Cet (G8V, 11.91 ly, mag 3.49)`
    - `61 Cyg A: 61 Cyg (K5V, 11.37 ly, mag 5.20)` / `61 Cyg B: 61 Cyg B (K7V, 11.41 ly, mag 6.05)`
    - Nearest 5 stars verified: Proxima Centauri (4.23 ly), Toliman (4.32 ly), Rigil Kentaurus (4.32 ly), Barnard's Star (5.95 ly), Wolf 359 (7.80 ly).
+
+---
+
+## Feature 2 — 3D Visualising the Star Chart (`feature2-visualising-star-chart`)
+
+### Commit 1 — 3D Perspective Camera & Point/Shape Star Rendering
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature2-visualising-star-chart`
+
+#### Prompt 6 — Create `Camera3D.cs` and `StarViewportPanel.cs` to Render Stars in 3D
+> Implement a 3D perspective camera (`Camera3D.cs`) and a double-buffered WinForms viewport (`StarViewportPanel.cs`) that projects all loaded stars from light-year coordinates onto screen space, scales star size by depth and absolute magnitude, and renders them in `MainForm.cs`.
+
+#### Generated Code (`Camera3D.cs`, `StarViewportPanel.cs`, `MainForm.cs`)
+```csharp
+// Camera3D.cs
+using System.Numerics;
+
+namespace StarChart3D;
+
+public sealed class Camera3D
+{
+    private const float MinDistanceLightYears = 0.5f;
+    private const float MaxDistanceLightYears = 2500f;
+    private const float MaxPitchRadians = 1.48f;
+
+    public Vector3 Target { get; set; } = Vector3.Zero;
+    public float Yaw { get; set; } = 0.6f;
+    public float Pitch { get; private set; } = 0.35f;
+    public float Distance { get; private set; } = 40f;
+    public float FieldOfViewDegrees { get; set; } = 60f;
+
+    public Vector3 EyePosition => Target + BackwardVector * Distance;
+    public Vector3 Forward => -BackwardVector;
+    public Vector3 Right => Vector3.Normalize(Vector3.Cross(Forward, Vector3.UnitZ));
+    public Vector3 Up => Vector3.Normalize(Vector3.Cross(Right, Forward));
+
+    private Vector3 BackwardVector
+    {
+        get
+        {
+            float cosPitch = MathF.Cos(Pitch);
+            float sinPitch = MathF.Sin(Pitch);
+            float cosYaw = MathF.Cos(Yaw);
+            float sinYaw = MathF.Sin(Yaw);
+            return Vector3.Normalize(new Vector3(cosPitch * cosYaw, cosPitch * sinYaw, sinPitch));
+        }
+    }
+
+    public void Rotate(float deltaYawRadians, float deltaPitchRadians)
+    {
+        Yaw += deltaYawRadians;
+        Pitch = Math.Clamp(Pitch + deltaPitchRadians, -MaxPitchRadians, MaxPitchRadians);
+    }
+
+    public void ZoomByFactor(float zoomFactor)
+    {
+        if (zoomFactor <= 0f || float.IsNaN(zoomFactor)) return;
+        Distance = Math.Clamp(Distance * zoomFactor, MinDistanceLightYears, MaxDistanceLightYears);
+    }
+
+    public void Pan(float rightDelta, float upDelta, float forwardDelta = 0f)
+    {
+        Target += Right * rightDelta + Up * upDelta + Forward * forwardDelta;
+    }
+
+    public void Reset()
+    {
+        Target = Vector3.Zero;
+        Yaw = 0.6f;
+        Pitch = 0.35f;
+        Distance = 40f;
+    }
+
+    public bool TryProject(Vector3 worldPosition, int viewportWidth, int viewportHeight, out PointF screenPoint, out float depthLightYears)
+    {
+        screenPoint = PointF.Empty;
+        depthLightYears = 0f;
+        if (viewportWidth <= 0 || viewportHeight <= 0) return false;
+
+        Vector3 forward = Forward;
+        Vector3 right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitZ));
+        Vector3 up = Vector3.Normalize(Vector3.Cross(right, forward));
+
+        Vector3 delta = worldPosition - EyePosition;
+        float camZ = Vector3.Dot(delta, forward);
+        if (camZ <= 0.1f) return false;
+
+        float camX = Vector3.Dot(delta, right);
+        float camY = Vector3.Dot(delta, up);
+        float fovRadians = FieldOfViewDegrees * (MathF.PI / 180f);
+        float focalLength = (viewportHeight * 0.5f) / MathF.Tan(fovRadians * 0.5f);
+
+        float sx = viewportWidth * 0.5f + (camX / camZ) * focalLength;
+        float sy = viewportHeight * 0.5f - (camY / camZ) * focalLength;
+        if (sx < -64f || sx > viewportWidth + 64f || sy < -64f || sy > viewportHeight + 64f) return false;
+
+        screenPoint = new PointF(sx, sy);
+        depthLightYears = camZ;
+        return true;
+    }
+}
+```
+
+```csharp
+// StarViewportPanel.cs (core projection & paint loop)
+protected override void OnPaint(PaintEventArgs e)
+{
+    base.OnPaint(e);
+    Graphics g = e.Graphics;
+    g.SmoothingMode = SmoothingMode.AntiAlias;
+    g.Clear(BackColor);
+
+    if (_starCollection is null || Width <= 0 || Height <= 0) return;
+
+    DrawOriginCrosshair(g);
+    BuildProjectedStars();
+    _projectedBuffer.Sort((a, b) => b.Depth.CompareTo(a.Depth));
+
+    using var coreBrush = new SolidBrush(Color.White);
+    using var haloBrush = new SolidBrush(Color.FromArgb(70, 180, 210, 255));
+
+    foreach (ProjectedStar item in _projectedBuffer)
+    {
+        float r = item.Radius;
+        if (r >= 2.2f)
+        {
+            float haloRadius = r * 2.1f;
+            g.FillEllipse(haloBrush, item.Screen.X - haloRadius, item.Screen.Y - haloRadius, haloRadius * 2f, haloRadius * 2f);
+        }
+        coreBrush.Color = item.Color;
+        g.FillEllipse(coreBrush, item.Screen.X - r, item.Screen.Y - r, r * 2f, r * 2f);
+    }
+
+    DrawHudOverlay(g, _projectedBuffer.Count);
+}
+```
+
+#### Engineering Critique & Decisions
+1. **Avoiding Per-Star Vector Re-normalization:** Calling `Camera.TryProject()` inside a 10,306-star loop would recompute `EyePosition`, `Forward`, `Right`, `Up`, and `MathF.Tan` 10,306 times per frame. Precomputing the camera basis once in `BuildProjectedStars()` eliminates redundant trigonometry and keeps GDI+ redraws responsive.
+2. **Gimbal-Flip Prevention:** Pitch is clamped to `±1.48` radians (~±85°) because `Vector3.Cross(Forward, Vector3.UnitZ)` becomes degenerate (zero length) if the camera looks straight up/down along the Z pole.
+3. **Apparent Magnitude vs. Absolute Magnitude in 3D:** Using raw `Magnitude` (apparent brightness as seen from Earth) would make Sol (`-26.7`) dominate the screen even from 1,000 ly away, while dim nearby red dwarfs would look tiny even right beside the camera. Using `AbsoluteMagnitude` combined with `1 / camZ` perspective attenuation behaves consistently regardless of where the camera flies.
+4. **WinForms Dock Z-Order Bug Avoided:** In `MainForm.cs`, `Controls.Add(_viewport)` (`DockStyle.Fill`) is added *before* `Controls.Add(_statusLabel)` (`DockStyle.Top`). Reversing that order causes `_statusLabel` to overlap the top 36 pixels of the viewport.
+5. **`.NET 10` WinForms Analyzer Error (`WFO1000`) Caught & Fixed:** The first build failed with `error WFO1000: Property 'StarCollection' does not configure the code serialization for its property content`. In .NET 9/10 WinForms, custom `Control` properties that hold runtime domain data must be decorated with `[Browsable(false)]` and `[DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]` so the WinForms designer does not attempt to serialize them.
+6. **Verification:** Re-ran `dotnet build --no-restore StarChart3D.sln`, which succeeded with 0 warnings and 0 errors.
+
+---
+
+### Commit 2 — Star Name Labels & Proper-Name Filtering
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature2-visualising-star-chart`
+
+#### Prompt 7 — Render Star Names and Filter Stars Without Proper Names
+> Add 3D-projected star name labels (`StarViewportPanel.cs`) with overlap avoidance so labels remain legible, and add UI toggles in `MainForm.cs` to toggle star name labels and filter out stars that do not have an explicit proper name.
+
+#### Generated Code (`StarViewportPanel.cs` label & filter additions, `MainForm.cs`)
+```csharp
+// Added to StarViewportPanel.cs
+[Browsable(false)]
+[DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+public bool ProperNamesOnly
+{
+    get => _properNamesOnly;
+    set { if (_properNamesOnly == value) return; _properNamesOnly = value; Invalidate(); }
+}
+
+[Browsable(false)]
+[DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+public bool ShowStarNames
+{
+    get => _showStarNames;
+    set { if (_showStarNames == value) return; _showStarNames = value; Invalidate(); }
+}
+
+private void DrawStarLabels(Graphics g)
+{
+    _placedLabelBounds.Clear();
+
+    List<ProjectedStar> labelCandidates = _projectedBuffer
+        .Where(p => p.Screen.X >= 8f && p.Screen.X <= Width - 80f && p.Screen.Y >= 8f && p.Screen.Y <= Height - 40f)
+        .OrderByDescending(p => p.Star.Id == 0 ? 10_000f : 0f)
+        .ThenByDescending(p => p.Star.HasProperName ? 1_000f : 0f)
+        .ThenBy(p => p.Depth + (float)p.Star.AbsoluteMagnitude * 2.5f)
+        .Take(MaxLabelsPerFrame * 4)
+        .ToList();
+
+    // ... measures string bounds and checks OverlapsExistingLabel(rect) before drawing
+}
+```
+
+#### Engineering Critique & Decisions
+1. **Preventing Unreadable Label Overlap:** Drawing text for all ~10,000 projected stars produces an illegible white blur. Limiting labels to `MaxLabelsPerFrame` (85) prioritized by Sol → proper-named stars → closest/brightest stars and rejecting bounding-box collisions keeps the chart readable at interactive frame rates.
+2. **Visual Distinction Between Proper & Catalogue Names:** Proper-named stars render in brighter white-blue (`Alpha = 225`), Sol renders in bold warm gold, and catalogue-named stars render in softer steel-blue (`Alpha = 165`) so real historical names stand out immediately when all 10,306 stars are visible.
+3. **Why `ProperNamesOnly` Filters at `StarCollection.GetStars(_properNamesOnly)`:** Filtering before 3D projection avoids wasting matrix/dot-product math and sorting on 9,845 hidden stars when the filter is enabled.
+4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 errors (2 `CS8602` nullable warnings in `MainForm.cs`, resolved in Commit 3).
+
+---
+
+### Commit 3 — Spectral Class Colouring & Legend (`SpectralColorMapper.cs`)
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature2-visualising-star-chart`
+
+#### Prompt 8 — Render Stars in Spectral Class Colour and Fix `CS8602` Warnings
+> Create `SpectralColorMapper.cs` to map HYG spectral classes (including `sd`/`d` prefixes, white dwarfs `D`, and B-V `ColorIndex` fallbacks) to star colours, render a spectral legend overlay in `StarViewportPanel.cs`, and resolve the `CS8602` nullable warnings in `MainForm.cs`.
+
+#### Generated Code (`SpectralColorMapper.cs`)
+```csharp
+public static class SpectralColorMapper
+{
+    public static char ExtractPrimaryClass(string? spectralClass)
+    {
+        if (string.IsNullOrWhiteSpace(spectralClass)) return '?';
+        string s = spectralClass.Trim();
+
+        if (s.StartsWith("sd", StringComparison.OrdinalIgnoreCase) && s.Length > 2)
+            s = s[2..];
+        else if (s[0] == 'd' && s.Length > 1 && "OBAFGKM".Contains(char.ToUpperInvariant(s[1])))
+            s = s[1..];
+
+        foreach (char ch in s)
+        {
+            char upper = char.ToUpperInvariant(ch);
+            if ("OBAFGKMDWCRNS".Contains(upper)) return upper;
+        }
+        return '?';
+    }
+
+    public static Color GetBaseColor(Star star)
+    {
+        ArgumentNullException.ThrowIfNull(star);
+        return ExtractPrimaryClass(star.SpectralClass) switch
+        {
+            'O' => Color.FromArgb(145, 175, 255),
+            'B' => Color.FromArgb(175, 200, 255),
+            'A' => Color.FromArgb(215, 228, 255),
+            'F' => Color.FromArgb(248, 246, 230),
+            'G' => Color.FromArgb(255, 240, 170),
+            'K' => Color.FromArgb(255, 198, 125),
+            'M' => Color.FromArgb(255, 140, 95),
+            'D' => Color.FromArgb(195, 242, 255),
+            'W' => Color.FromArgb(135, 205, 255),
+            'C' or 'R' or 'N' or 'S' => Color.FromArgb(255, 115, 85),
+            _ => FromColorIndex(star.ColorIndex)
+        };
+    }
+}
+```
+
+#### Engineering Critique & Bugs Fixed
+1. **Naive `spect[0]` Misclassification Bug:** Simply reading `SpectralClass[0]` breaks on real HYG entries like `sdM4` (Barnard's Star) and `dM5.5e` (Gl 65A/B), and conflates lowercase `d` (dwarf prefix) with uppercase `D` (white dwarfs such as `DA2`). Stripping `sd` and lowercase `d` prefixes before scanning fixes this cleanly.
+2. **B-V Color Index Fallback:** Stars lacking a spectral classification string fall back to `Star.ColorIndex` (`ci`) instead of losing colour differentiation.
+3. **Fixing `CS8602` Nullable Compiler Warnings:** Commit 2 produced two `CS8602` warnings in `MainForm.cs` because `_viewport` was assigned *after* checkbox `CheckedChanged` lambdas referenced `_viewport`. Moving `_viewport` initialization ahead of `_topBar` event wiring eliminates the nullable warnings cleanly.
+4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
+
+---
+
+### Commit 4 — Mouse & Keyboard Zoom, Pan, and Scan Controls
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature2-visualising-star-chart`
+
+#### Prompt 9 — Add Mouse and Keyboard Zoom, Pan, and Scan Controls
+> Add interactive mouse (left-drag scan/orbit, right/middle/shift-drag pan, mouse wheel zoom) and smooth keyboard controls (arrow keys scan, `WASD`/`QE` pan, `+`/`-`/`PgUp`/`PgDn` zoom, `R` reset view) in `StarViewportPanel.cs` and `MainForm.cs`, plus a Reset View button and on-screen controls legend.
+
+#### Generated Code (`StarViewportPanel.cs` input handlers & `MainForm.cs` `ProcessCmdKey`)
+```csharp
+// Continuous 60 Hz keyboard camera stepping in StarViewportPanel.cs
+private void OnInputTimerTick(object? sender, EventArgs e)
+{
+    if (_pressedKeys.Count == 0) { _inputTimer.Stop(); return; }
+
+    const float rotateStep = 0.032f;
+    float panStep = MathF.Max(0.12f, Camera.Distance * 0.022f);
+    bool changed = false;
+
+    if (_pressedKeys.Contains(Keys.Left))  { Camera.Rotate(-rotateStep, 0f); changed = true; }
+    if (_pressedKeys.Contains(Keys.Right)) { Camera.Rotate(rotateStep, 0f); changed = true; }
+    if (_pressedKeys.Contains(Keys.Up))    { Camera.Rotate(0f, rotateStep); changed = true; }
+    if (_pressedKeys.Contains(Keys.Down))  { Camera.Rotate(0f, -rotateStep); changed = true; }
+
+    if (_pressedKeys.Contains(Keys.A)) { Camera.Pan(-panStep, 0f); changed = true; }
+    if (_pressedKeys.Contains(Keys.D)) { Camera.Pan(panStep, 0f); changed = true; }
+    if (_pressedKeys.Contains(Keys.W)) { Camera.Pan(0f, panStep); changed = true; }
+    if (_pressedKeys.Contains(Keys.S)) { Camera.Pan(0f, -panStep); changed = true; }
+    if (_pressedKeys.Contains(Keys.E)) { Camera.Pan(0f, 0f, panStep); changed = true; }
+    if (_pressedKeys.Contains(Keys.Q)) { Camera.Pan(0f, 0f, -panStep); changed = true; }
+
+    if (_pressedKeys.Contains(Keys.Oemplus) || _pressedKeys.Contains(Keys.Add) || _pressedKeys.Contains(Keys.PageUp))
+        { Camera.ZoomByFactor(0.95f); changed = true; }
+    if (_pressedKeys.Contains(Keys.OemMinus) || _pressedKeys.Contains(Keys.Subtract) || _pressedKeys.Contains(Keys.PageDown))
+        { Camera.ZoomByFactor(1.052f); changed = true; }
+
+    if (changed) Invalidate();
+}
+```
+
+#### Engineering Critique & WinForms Bugs Avoided
+1. **Arrow Keys Swallowed by WinForms Focus Navigation:** Without overriding `IsInputKey` on `StarViewportPanel` and `ProcessCmdKey` on `MainForm`, pressing arrow keys moves focus between toolbar checkboxes/buttons instead of scanning the 3D chart. Handling `ProcessCmdKey` + returning focus to `_viewport` after toolbar clicks keeps keyboard navigation responsive at all times.
+2. **Stuttery OS Key-Repeat vs. 60 Hz Held-Key Timer:** Driving movement directly from `OnKeyDown` suffers from Windows' initial repeat delay (~500 ms) and cannot smoothly combine simultaneous keys (e.g., panning diagonally with `W+D` while zooming). Maintaining `_pressedKeys` with a 16 ms `Timer` (and clearing on `OnLostFocus`, plus proper timer disposal in `Dispose`) provides smooth motion.
+3. **Exponential vs. Linear Zoom:** Subtracting a fixed `Distance -= 5f` feels sluggish at 500 ly and overshoots below zero near 2 ly. Multiplicative scaling (`Distance * 0.88f` per wheel notch) keeps zoom speed perceptually uniform from 0.5 ly to 2,500 ly.
+4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
+
+---
+
+### Commit 5 — Runtime Dataset Switcher (`bigstarchart.csv`, `hyg_stars.csv`, `starchart.csv`)
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature2-visualising-star-chart`
+
+#### Prompt 10 — Support Switching Between Multiple Local HYG Datasets
+> Two additional CSV datasets (`bigstarchart.csv` and `starchart.csv`) were added to `Data/`. Update the project and UI so all `.csv` datasets in `Data/` copy to output and users can switch freely between them at runtime.
+
+#### Generated Changes (`StarChart3D.csproj`, `StarCollection.cs`, `MainForm.cs`, `Program.cs`)
+- Changed `<Content Include="Data\hyg_stars.csv">` to `<Content Include="Data\*.csv">` in `StarChart3D.csproj`.
+- Added `StarCollection.DefaultDataDirectory` and `StarCollection.GetAvailableDatasetPaths()` to discover all `.csv` files in `Data/`.
+- Added a `Dataset:` `ComboBox` (`DropDownStyle.DropDownList`) in `MainForm.cs` that reloads `_starCollection.LoadFromCsv(...)`, refreshes the 3D viewport, updates the status bar (including skipped sentinel count), and restores focus to `_viewport`.
+
+#### Engineering Critique & Data Findings
+1. **Sentinel Filtering Verified on `starchart.csv`:** Inspecting the newly added files revealed that `starchart.csv` has 499 rows, of which 6 contain the `100000` parsec unknown-parallax sentinel, while `bigstarchart.csv` has 2,000 rows (88 proper-named, 1,912 unnamed) and `hyg_stars.csv` has 10,306 rows (461 proper-named, 9,845 unnamed). Because `StarCollection.TryParseStar` filters `dist >= 99999`, switching to `starchart.csv` cleanly loads 493 valid stars and reports `6 sentinel/invalid skipped` without rendering a distorted 100,000 pc shell.
+2. **Dropdown Keyboard Conflict Guard:** In `MainForm.ProcessCmdKey`, arrow keys are only intercepted for 3D camera scanning when `!_datasetComboBox.DroppedDown`, ensuring normal keyboard navigation inside the dropdown list when open.
+
+---
+
+### Code Review & Architecture Q&A (Features 1 & 2)
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature2-visualising-star-chart`
+
+#### Review Question 1 — *Why does `Camera3D` clamp `Pitch` instead of allowing full ±90° or 360° vertical rotation?*
+- **Explanation:** In `Camera3D`, the camera's horizontal `Right` axis is computed via `Vector3.Normalize(Vector3.Cross(Forward, Vector3.UnitZ))`. If `Pitch` reaches `±90°` (`±π/2` radians), `Forward` aligns directly with `Vector3.UnitZ` `(0, 0, ±1)`. The cross product of two parallel vectors is the zero vector `(0, 0, 0)`, and normalizing `(0, 0, 0)` produces `NaN` coordinates—causing all projected screen coordinates to break—while rotating past `±90°` would abruptly invert the horizon (gimbal flip). Clamping `Pitch` to `±1.48` radians (~`±85°`) guarantees `Right` and `Up` remain valid orthonormal basis vectors.
+
+#### Review Question 2 — *Why is `Vector3.DistanceSquared` used in `StarCollection.GetNearestStars` instead of `Vector3.Distance`?*
+- **Explanation:** `Vector3.Distance` computes `MathF.Sqrt(...)` for every star in the collection. Since `sqrt(x)` is strictly increasing for non-negative numbers, comparing squared distances produces the exact same nearest-star ordering across all 10,306 stars without executing 10,306 square-root calls per sort. Actual `Sqrt` distance in light-years only needs to be calculated for the small subset of returned stars.
+
+#### Review Question 3 — *UI Tweak Request: Switching Freely Between Multiple Datasets (`hyg_stars.csv`, `bigstarchart.csv`, `starchart.csv`)*
+- **Review & Change:** Requested a toolbar control to switch between all three star CSV files in `Data/` without restarting or editing code. Added `StarCollection.GetAvailableDatasetPaths()` and the `Dataset:` `ComboBox` in `MainForm.cs` (Commit 5), with `ProcessCmdKey` updated so dropdown arrow-key navigation is preserved when open and focus returns to `_viewport` after selection.
+
+#### Review Question 4 — *Why does `StarViewportPanel` sort `_projectedBuffer` far-to-near (`b.Depth.CompareTo(a.Depth)`) before drawing?*
+- **Explanation:** WinForms GDI+ draws onto a 2D surface without a hardware Z-buffer (depth buffer). Sorting projected stars descending by `Depth` (`camZ`) implements the **painter's algorithm**: distant faint background stars are drawn first, and closer, brighter stars and their soft halos paint cleanly over them instead of being overwritten by stars behind them.
+
+#### Review Question 5 — *Why did we precompute `eye`, `forward`, `right`, `up`, and `focalLength` in `BuildProjectedStars` instead of calling `Camera.TryProject()` inside the star loop?*
+- **Explanation:** `Camera3D.TryProject()` recalculates `EyePosition`, `Forward`, `Right`, `Up`, `MathF.Cross`, `Vector3.Normalize`, and `MathF.Tan` on every call. Across 10,306 stars per frame, calling `TryProject()` inside the loop would repeat that vector and trigonometry math >10,000 times per repaint. Computing the camera basis once before the loop leaves only three dot products and two divisions per star.
+
+#### Review Question 6 — *Why does `StarCollection` map header column names with `BuildColumnMap` and parse with `ParseCsvLine` instead of `line.Split(',')` and `values[7]`?*
+- **Explanation:** Hardcoding magic column indices like `values[7]` breaks silently if columns are reordered or a slightly different CSV export is loaded, whereas `BuildColumnMap` looks up columns dynamically by header name and validates required columns up front. Similarly, naive `line.Split(',')` breaks whenever a quoted text field contains a comma; `ParseCsvLine` tracks quote state and escaped `""` pairs per RFC-4180.
+
+#### Review Question 7 — *Why does `SpectralColorMapper` strip `sd` and lowercase `d` prefixes before picking the spectral letter?*
+- **Explanation:** Real HYG entries use prefixes such as `sdM4` (Barnard's Star, subdwarf M) and `dM5.5e` (Gl 65A/B, dwarf M), while white dwarfs use uppercase `D` (`DA2`). Taking `spect[0]` naively would misclassify Barnard's Star as `S`-type and `dM5.5e` as a white dwarf. Stripping `sd` and lowercase `d` (when followed by `O/B/A/F/G/K/M`) preserves accurate red-dwarf vs. white-dwarf colouring.
+
+#### Review Question 8 — *Why does `MainForm.Controls.Add` add `_viewport` (`DockStyle.Fill`) before `_topBar` (`DockStyle.Top`)?*
+- **Explanation:** WinForms processes docked controls in reverse z-order (from the back of `Controls` toward index 0). Adding `_viewport` (`DockStyle.Fill`) first and `_topBar` (`DockStyle.Top`) second ensures WinForms reserves the top 42 pixels for `_topBar` first and fills the remaining client rectangle with `_viewport`, rather than letting `_topBar` overlap the top of the 3D viewport.
+3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.

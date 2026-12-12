@@ -71,3 +71,26 @@ This log records domain-specific queries and verified astronomical facts used to
 4. **Hipparcos (`HIP`), Henry Draper (`HD`), Harvard Revised (`HR`)** — Large astrometric/spectroscopic survey numbers when brighter/nearby designations are absent.
 5. **HYG Database ID (`HYG <id>`)** — Guaranteed unique fallback.
 - **Multi-star systems:** Companion stars (`Component >= 2`) must receive a component suffix (`B`, `C`, etc.) or unique disambiguator so binary pairs like `61 Cyg` (`id=103879`) and `61 Cyg B` (`id=103883`) do not collide.
+
+---
+
+## Entry 4 — Feature 2: Morgan–Keenan Spectral Class Colours & B-V Color Index
+
+**Timestamp:** 2026-12-11
+
+### Domain Query
+> How do Morgan–Keenan spectral classifications (`O, B, A, F, G, K, M`, plus `D`, `W`, `C/R/N/S`) map to visual star colours, and how should missing or prefixed HYG spectral strings (such as `sdM4` or `dM5.5e`) be interpreted?
+
+### Domain Findings & Verification
+- **Main Sequence Temperature Sequence (Oh Be A Fine Girl/Guy, Kiss Me):**
+  - **O / B:** Hot blue to blue-white (>10,000 K)
+  - **A / F:** White to yellow-white (~6,000–10,000 K)
+  - **G:** Solar yellow (~5,200–6,000 K, e.g. Sol = `G2V`)
+  - **K:** Orange (~3,700–5,200 K, e.g. Toliman = `K1V`)
+  - **M:** Cool red-orange dwarfs and giants (<3,700 K, e.g. Proxima Centauri = `M5Ve`)
+- **Non-Standard Prefixes in HYG v4.1:**
+  - `dM5.5e` uses a lowercase `d` (dwarf) prefix before `M`.
+  - `sdM4` (Barnard's Star) uses a `sd` (subdwarf) prefix before `M`. Taking `spect[0]` directly would misclassify Barnard's Star as `S`-type or unknown instead of red dwarf `M`.
+  - `DA2` / `DZ` denote white dwarfs (`D` class, hot blue-white degenerate stars), distinct from lowercase `d` dwarf prefixes.
+- **B-V Color Index (`ci`) Fallback:**
+  - When `spect` is blank (3,048 stars in full HYG), the photometric B-V index (`ci`, negative = hot blue, ~0.65 = yellow like Sol, >1.4 = cool red) provides a reliable fallback colour estimate.

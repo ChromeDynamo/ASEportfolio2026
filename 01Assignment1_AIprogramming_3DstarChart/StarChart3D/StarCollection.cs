@@ -50,9 +50,30 @@ public sealed class StarCollection
     public int SkippedRowCount { get; private set; }
 
     /// <summary>
+    /// Resolves the directory containing bundled star catalogue CSV files.
+    /// </summary>
+    public static string DefaultDataDirectory => Path.Combine(AppContext.BaseDirectory, "Data");
+
+    /// <summary>
     /// Resolves the default bundled dataset path (<c>Data/hyg_stars.csv</c>) relative to the application base directory.
     /// </summary>
-    public static string DefaultDataPath => Path.Combine(AppContext.BaseDirectory, "Data", "hyg_stars.csv");
+    public static string DefaultDataPath => Path.Combine(DefaultDataDirectory, "hyg_stars.csv");
+
+    /// <summary>
+    /// Returns the paths of all <c>.csv</c> star datasets found in <see cref="DefaultDataDirectory"/>, ordered by file name.
+    /// </summary>
+    public static IReadOnlyList<string> GetAvailableDatasetPaths()
+    {
+        if (!Directory.Exists(DefaultDataDirectory))
+        {
+            return Array.Empty<string>();
+        }
+
+        return Directory
+            .GetFiles(DefaultDataDirectory, "*.csv", SearchOption.TopDirectoryOnly)
+            .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
 
     /// <summary>
     /// Loads the default bundled HYG dataset from <see cref="DefaultDataPath"/>.
