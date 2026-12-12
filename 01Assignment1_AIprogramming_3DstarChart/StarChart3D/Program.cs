@@ -49,6 +49,15 @@ internal static class Program
             {
                 Console.WriteLine($"  - {route.Destination.DisplayName,-18} {route.DistanceLightYears,6:F2} ly | Brg {route.BearingDegrees,5:F1}° | Path {route.PathDegrees,+5:F1}°");
             }
+
+            Star? sirius = collection.FindByName("Sirius");
+            if (sirius is not null)
+            {
+                PlannedRouteResult? route = RoutePlanner.FindRoute(collection.Stars, sol, sirius, 6.0);
+                Console.WriteLine(route is not null
+                    ? $"A* Route Sol -> Sirius (max 6 ly/hop): {route.HopCount} hops, {route.TotalDistanceLightYears:F2} ly ({string.Join(" -> ", route.Waypoints.Select(w => w.DisplayName))})"
+                    : "A* Route Sol -> Sirius (max 6 ly/hop): unreachable");
+            }
         }
 
         return collection.Count >= 2000 && sol is not null && datasets.Count >= 3 ? 0 : 1;

@@ -1043,4 +1043,240 @@ private Star? PickStarAt(Point location)
 - **Explanation:**
   - **Filter Interaction:** `_currentStar` remains `Gl 65A` (so the cyan reticle still marks your orbital position and the Local Stars list updates to show the 8 nearest proper-named neighbours around `Gl 65A`), while `StarCollection.GetStars(true)` hides the unnamed star dots from 3D projection and `PickStarAt` until you turn the filter off or fly to a proper-named star.
   - **Drag vs. Click Guard:** `OnMouseDown` records `_mouseDownPosition`, and `OnMouseUp` only invokes `PickStarAt` and `FlyToStar` if the left mouse button moved `<= 4` pixels in both X and Y (`Math.Abs(e.X - _mouseDownPosition.X) <= 4 && Math.Abs(e.Y - _mouseDownPosition.Y) <= 4`). Any camera orbit drag skips picking completely.
-3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.
+
+---
+
+## Feature 4 — Additional Facilities (`feature4-additional-facilities`)
+
+### Commit 1 — Elite-Style 6-DOF Spaceship Flight & 3D Starfighter Model
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 15 — Build 3D Spaceship Model and 6-DOF Quaternion Free-Flight Mode
+> Implement an Elite-inspired 3D spaceship flight extension: update `Camera3D.cs` to support custom 6-DOF chase-camera poses, create `SpaceshipFlightController.cs` (quaternion pitch/yaw/roll physics, throttle, boost) and `SpaceshipModel3D.cs` (3D starfighter mesh with back-face culling, painter's sorting, directional shading, and thruster plumes), and add a Flight Mode toggle + Flight HUD in `StarViewportPanel.cs` and `MainForm.cs`.
+
+#### Generated Code (`SpaceshipFlightController.cs` & `SpaceshipModel3D.cs` excerpts)
+```csharp
+// SpaceshipFlightController.cs (quaternion 6-DOF attitude & chase camera)
+if (pitchInput != 0f || yawInput != 0f || rollInput != 0f)
+{
+    Quaternion deltaRot =
+        Quaternion.CreateFromAxisAngle(Vector3.UnitZ, yawInput * TurnRateRadPerSec * deltaSeconds) *
+        Quaternion.CreateFromAxisAngle(-Vector3.UnitY, pitchInput * TurnRateRadPerSec * deltaSeconds) *
+        Quaternion.CreateFromAxisAngle(Vector3.UnitX, rollInput * RollRateRadPerSec * deltaSeconds);
+
+    Orientation = Quaternion.Normalize(Orientation * deltaRot);
+}
+
+IsBoosting = pressedKeys.Contains(Keys.Space);
+float targetSpeed = Throttle * MaxCruiseSpeedLyPerSec * (IsBoosting ? BoostMultiplier : 1f);
+CurrentSpeed = float.Lerp(CurrentSpeed, targetSpeed, Math.Clamp(deltaSeconds * 6f, 0f, 1f));
+Velocity = Forward * CurrentSpeed;
+Position += Velocity * deltaSeconds;
+```
+
+```csharp
+// SpaceshipModel3D.cs (back-face culling + flat shading + painter sort)
+Vector3 normal = Vector3.Cross(vb - va, vc - va);
+if (normal.LengthSquared() < 1e-8f) continue;
+normal = Vector3.Normalize(normal);
+
+Vector3 center = (va + vb + vc) / 3f;
+if (Vector3.Dot(normal, eye - center) <= 0f) continue; // Back-face culling
+```
+
+#### Engineering Critique & Decisions
+1. **Why Quaternions Instead of Euler Angles (`Yaw`/`Pitch`/`Roll`):** Orbit mode (`Camera3D`) clamps pitch to `±85°`, which is fine for orbiting a chart but ruins spaceflight loops and barrel rolls. Using `Quaternion` multiplication in the ship's local frame eliminates gimbal lock at the celestial poles and keeps `Quaternion.Normalize` drift-free.
+2. **Seamless Orbit ↔ Flight Camera Handoff:** `SpaceshipFlightController.Engage` constructs the initial ship rotation matrix directly from the active `Camera3D` basis vectors (`Forward`, `-Right`, `Up`), preventing any jarring camera snap when pressing `F`.
+3. **WinForms `Space` Key Guard:** In `ProcessCmdKey`, `Keys.Space` is intercepted when `FlightMode` is active so pressing Spacebar engages thruster boost even if a toolbar button briefly held focus.
+4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
+
+---
+
+### Commit 2 — A* Multi-Hop Jump Route Planner & Autopilot (`RoutePlanner.cs`)
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 16 — Implement A* Star-Hopping Route Planner & Multi-Hop Auto-Pilot
+> Create `RoutePlanner.cs` using A* search accelerated by a 3D spatial hash grid to find optimal multi-hop star routes within a configurable maximum jump range (light-years), render numbered 3D route legs in `StarViewportPanel.cs`, and add star search autocomplete + Auto-Pilot in `MainForm.cs`.
+
+#### Generated Code (`RoutePlanner.cs` excerpt)
+```csharp
+public static class RoutePlanner
+{
+    private const double HopTiebreakerCostLightYears = 0.05;
+
+    public static PlannedRouteResult? FindRoute(
+        IEnumerable<Star> stars, Star origin, Star destination, double maxJumpRangeLightYears)
+    {
+        // Spatial hash grid with cell size = maxJumpRangeLightYears so neighbor lookup checks only 27 cells.
+        double cellSize = maxJumpRangeLightYears;
+        var grid = new Dictionary<(int Cx, int Cy, int Cz), List<int>>(n);
+        // ... A* PriorityQueue<int, double> with admissible Euclidean heuristic Distance(coords[next], coords[goalIdx])
+    }
+}
+```
+
+#### Engineering Critique & Decisions
+1. **$O(N^2)$ Brute-Force Search Avoided via 3D Spatial Hash Grid:** Scanning all 10,306 stars for neighbors on every A* node expansion would perform tens of millions of distance checks for long cross-chart routes. Partitioning stars into cubic cells of edge `maxJumpRangeLightYears` guarantees every reachable neighbor lies within the 27 (`3×3×3`) adjacent cells, cutting pathfinding time to a few milliseconds.
+2. **Admissible Heuristic Guarantee:** Using Euclidean straight-line distance `h(v) = Distance(v, goal)` while `g(v)` accumulates actual leg lengths plus a small `0.05` ly per-hop tiebreaker ensures optimality and prefers fewer jumps when routes tie in distance.
+3. **Keyboard Input Conflict Guard:** Typing `W/A/S/D` or numbers into `_searchTextBox` or `_jumpRangeInput` would trigger camera panning if `MainForm.OnKeyDown` intercepted all keys unconditionally. Checking `IsEditingInputControl()` keeps text search and numeric input clean while `Enter` triggers route planning.
+4. **Verification:** `dotnet build --no-restore` succeeded with 0 warnings/errors and `--verify-data` confirmed `RoutePlanner.FindRoute` computes multi-hop paths from Sol to Sirius.
+
+---
+
+### Commit 3 — 3D Equatorial Sector Grid & Stellar Telemetry Inspector (`SectorGridRenderer.cs`, `StarTelemetry.cs`)
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 17 — Add 3D Galactic Sector Grid and Astrophysical Telemetry Card
+> Create `SectorGridRenderer.cs` to render concentric light-year distance rings (`10, 25, 50, 100 ly`) and cardinal RA axes (`0h, 6h, 12h, 18h`) in the `z = 0` equatorial plane (toggled via `G` or toolbar checkbox), and create `StarTelemetry.cs` to compute estimated luminosity ($L/L_\odot$), surface temperature (Ballesteros' formula), and catalogue cross-references for the current star panel.
+
+#### Generated Code (`SectorGridRenderer.cs` & `StarTelemetry.cs` excerpts)
+```csharp
+// StarTelemetry.cs
+public static double EstimateLuminositySolar(double absoluteMagnitude) =>
+    Math.Pow(10.0, 0.4 * (4.83 - absoluteMagnitude));
+
+public static double? EstimateTemperatureKelvin(double? colorIndex)
+{
+    if (!colorIndex.HasValue || double.IsNaN(colorIndex.Value)) return null;
+    double bv = Math.Clamp(colorIndex.Value, -0.4, 2.5);
+    return 4600.0 * (1.0 / (0.92 * bv + 1.7) + 1.0 / (0.92 * bv + 0.62));
+}
+```
+
+#### Engineering Critique & Decisions
+1. **Segmented Axis Lines vs. Single Endpoint Clipping:** Drawing an entire `(-100,0,0) -> (100,0,0)` axis with one `TryProject` call per endpoint drops the entire line whenever one endpoint lies behind the camera (`camZ <= 0.1f`). Subdividing the axis into 16 segments (`DrawAxisSegment`) keeps visible portions drawn smoothly when the camera orbits close to the origin.
+2. **Clamping B-V Input Before Ballesteros Division:** Clamping `ci` to `[-0.4, 2.5]` guards against noisy negative/extreme values causing division near zero in `0.92 * bv + 0.62`.
+3. **Deterministic Resource Cleanup:** Cached GDI+ pens/fonts/brushes in `SectorGridRenderer` are released via `DisposeResources()` from `StarViewportPanel.Dispose`.
+4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
+
+---
+
+### Commit 4 — Automated Verification Suite (`StarChart3D.Tests`) & Final Documentation
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 18 — Add Automated Verification Suite and Update `README.md` Class Documentation
+> Create a zero-dependency `StarChart3D.Tests` project inside `StarChart3D.sln` to verify all core behaviours across Features 1–4 (CSV loading, sentinel filtering, catalogue naming, spectral prefixes, camera clamping, navigation math, $O(1)$ dust wrapping, A* multi-hop routing, 6-DOF flight, and stellar telemetry) and update `README.md` with the final class architecture.
+
+#### Engineering Critique & Build Issue Caught
+1. **Build Failure (`MSB5021`) Without `<UseWindowsForms>true</UseWindowsForms>`:** The initial `StarChart3D.Tests.csproj` failed during multi-node MSBuild compilation (`warning MSB5021`) because the test suite references `System.Windows.Forms.Keys` (used by `SpaceshipFlightController.Update`) without enabling Windows Forms in the test `.csproj`. Adding `<UseWindowsForms>true</UseWindowsForms>` and building cleanly resolved this.
+2. **Test Verification Output (`dotnet run --no-build --no-restore --project StarChart3D.Tests`):**
+   - `Build succeeded. 0 Warning(s), 0 Error(s)`
+   - `Summary: 32 passed, 0 failed.` (covering `hyg_stars.csv` 10,306 stars, `starchart.csv` 493 valid + 6 sentinel skips, `Tau Cet`, `61 Cyg B`, `sdM4`/`DA2` spectral mapping, `Camera3D` pole clamping, `Sol -> Proxima Centauri` bearing/path, `Sol -> Vega` multi-hop A* routing at 10 ly limit, `SpaceshipFlightController` quaternion flight, and `StarTelemetry` solar luminosity/temperature).
+
+---
+
+### Commit 5 — Rendering Pipeline Optimization (`StarRenderCache.cs` & Two-Tier GDI+ Rasterization)
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 19 — Research and Apply Performance Optimizations to Minimize 3D Lag
+> Profile and eliminate CPU/GDI+ rendering bottlenecks in the 60 FPS star chart viewport so exploring 10,306 stars stays smooth with minimal frame lag.
+
+#### Bottlenecks Identified & Fixes Applied
+1. **Eliminated 600,000+ Per-Second Spectral String Parses (`StarRenderCache.cs`):** Previously, `BuildProjectedStars()` called `SpectralColorMapper.GetBaseColor(star)` (trimming and parsing `SpectralClass` strings) and `StarCollection.GetStars()` (LINQ iterator) for every star on every frame. `StarRenderCache` precomputes `PositionLy`, `BaseColor`, `IntrinsicRadius`, `AbsMagAlphaBias`, and `LabelBasePriority` into contiguous `Entry[]` arrays once per dataset load.
+2. **Two-Tier Rasterization & Selective Depth Sorting:** Previously, `OnPaint` sorted all ~10,000 projected stars and drew every 1 px star as an anti-aliased `FillEllipse`. Splitting into `_dimStarsBuffer` (`radius <= 1.55` px, drawn unsorted as fast `FillRectangle` pixels under `SmoothingMode.None` + `CompositingQuality.HighSpeed`) and `_brightStarsBuffer` (sorted far-to-near and drawn with `SmoothingMode.AntiAlias` + halos) eliminates ~90% of ellipse anti-aliasing and sorting overhead.
+3. **Zero-LINQ Label Selection & Cached `MeasureString` Sizes:** Replaced per-frame LINQ sorting over 10,306 stars with pre-filtered `_labelCandidateBuffer` and cached `(Normal, Bold)` `SizeF` measurements in `_labelSizeCache` per star ID, eliminating repeated GDI+ `MeasureString` layout calls.
+4. **Live FPS Telemetry:** Added smoothed frame-rate (`FPS`) readout to the HUD overlay.
+5. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded (**0 warnings, 0 errors**) and `StarChart3D.Tests` passed **32 / 32**.
+
+---
+
+### Commit 6 — Upgraded 3D Starfighter Mesh, Animations, and VFX (`SpaceshipModel3D.cs`, `SpaceshipFlightController.cs`)
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 20 — Upgrade 3D Spaceship Mesh with Animations, Wingtip Strobes, and Exhaust VFX
+> Upgrade `SpaceshipModel3D.cs` to a 19-vertex / 34-face starfighter with tinted cockpit canopy, angled dorsal tail fins, pulsing port/starboard wingtip strobes, flickering multi-core plasma afterburners, and a fixed-size 3D exhaust trail particle buffer; add chase-camera bank lag and boost FOV stretch in `SpaceshipFlightController.cs`.
+
+#### Engineering Critique & Decisions
+1. **Fixed-Size Ring Buffer vs. `List<Particle>` Churn:** Using a preallocated `TrailParticle[64]` ring buffer (`_trailHead = (_trailHead + 1) % MaxTrailParticles`) eliminates heap allocations and `RemoveAt` shifts during high-speed afterburner flight.
+2. **Cached GDI+ Pens/Brushes in `SpaceshipModel3D`:** Moved polygon fill brushes, edge pens, and thruster plume pens out of `Render` into cached fields disposed via `DisposeResources()`.
+3. **Dynamic FOV & Chase Lag Feedback:** Smoothly widening `Camera.FieldOfViewDegrees` from `60°` to `69°` and banking the chase-camera up vector during turns provides clear visual speed/turning feedback without jarring jumps.
+4. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded (**0 warnings, 0 errors**) and `StarChart3D.Tests` passed **32 / 32**.
+
+---
+
+### Commit 7 — True Auto-Pilot Camera Takeover & Spaceship Route-Contact Guidance
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 21 — Implement Corridor-Aligned Auto-Pilot Camera and Proximity Route-Contact Follow
+> Update `StarFlightAnimator.cs` so Auto-Pilot takes over camera yaw, pitch, distance, and FOV smoothly along the shortest angular arc looking down each jump corridor; add `RoutePlanner.TryFindContactWaypoint` and `SpaceshipFlightController.SteerToward` so flying the 3D spaceship within 2.5 ly of any planned route leg automatically locks on and follows the remaining waypoints.
+
+#### Engineering Critique & Decisions
+1. **Shortest-Arc Yaw Unwrapping (`WrapAngleRadians`):** Simply calling `float.Lerp(startYaw, targetYaw, eased)` causes the camera to spin >180° the wrong direction across `±π`. Normalizing the delta into `[-π, π]` guarantees the autopilot camera always slews via the shortest angular path.
+2. **Segment Contact vs. Waypoint-Only Proximity:** Checking point-to-segment distance across every leg `[W_i, W_{i+1}]` (clamping projection `t` to `[0, 1]`) allows the spaceship to intercept and join a route anywhere along a jump corridor—not just right at a star node—while `t > 0.92f` avoids turning backward toward a waypoint already passed.
+3. **Manual Override Cooldown:** Pressing any steering/stop key immediately breaks route lock and starts a 2.5-second re-capture cooldown so the ship is never immediately re-trapped by the corridor while turning away.
+4. **Build Warning Caught (`CS8602`):** Wiring `_viewport.RouteGuidanceStatusChanged` before `_routeStatusLabel` was initialized triggered a `CS8602` possibly-null warning in Commit 7, resolved in Commit 8 by reordering event wiring after UI control creation.
+
+---
+
+### Commit 8 — Dark Aerospace UI Overhaul & Expanded Verification Tests
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 22 — Polish Dark Aerospace UI, Fix `CS8602`, and Expand Automated Tests
+> Upgrade `MainForm.cs` with a cohesive dark aerospace theme (bordered cards, custom owner-drawn dark `ListView` column headers and alternating rows, and refined command bar), fix the `CS8602` warning from Commit 7, and expand `StarChart3D.Tests` to cover `StarRenderCache`, `RoutePlanner.TryFindContactWaypoint`, and `StarFlightAnimator.WrapAngleRadians`.
+
+#### Engineering Critique & Decisions
+1. **Replacing WinForms Default White `ListView` Header:** Standard WinForms `ListView` ignores `BackColor` on column headers and renders a bright white OS header bar. Enabling `OwnerDraw = true` (`DrawColumnHeader`, `DrawItem`, `DrawSubItem`) delivers a consistent dark `#121A2A` aerospace aesthetic with spectral-coloured star names.
+2. **Resolving Commit 7's `CS8602` Warning:** Moved `_viewport.FlightArrived`, `FlightModeChanged`, and `RouteGuidanceStatusChanged` subscriptions after `_routeStatusLabel` and `_flightModeCheckBox` instantiation so the compiler verifies all referenced UI fields are non-null.
+3. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded with **0 warnings, 0 errors**, and `StarChart3D.Tests` passed **37 / 37** assertions.
+
+---
+
+### Commit 9 — Elite 3D Scanner Radar, Proximity Lock, Compass Arrow & HUD Polish (`ScannerRadarRenderer.cs`)
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 23 — Add Elite 3D Scanner Radar, Free-Flight Proximity Detection, Wheel Throttle, Direct Go-To, and HUD Toggle
+> Add `ScannerRadarRenderer.cs` for an Elite-style bottom-center 3D elliptical scanner radar with vertical star stalks, add throttled free-flight proximity detection (within 2.2 ly) to update the active system and local stars list while flying freely, render an off-screen directional compass arrow toward active targets, bind mouse wheel to throttle in Flight Mode, add a `Go To` button next to `Plan`, and add `H` / `HUD (H)` to toggle overlays cleanly.
+
+#### Engineering Critique & Decisions
+1. **Throttled Proximity Scanning (5 Hz vs. 60 Hz):** Scanning all 10,306 stars for nearest proximity every 16 ms during manual flight is unnecessary because stars are multiple light-years apart. Throttling `UpdateFreeFlightProximity` to 0.20 s intervals keeps CPU overhead near zero while still updating `ACTIVE STAR SYSTEM` and `LOCAL STARS` immediately upon flying close to a star.
+2. **Off-Screen Compass Projection Behind Camera:** When a target star lies behind the camera (`camZ <= 0.1`), perspective division `camX / camZ` inverts signs and flips the screen direction. Computing the border arrow direction directly from `(camX, -camY)` in camera view space guarantees the edge arrow always points the shortest turn toward the target star.
+3. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded (**0 warnings, 0 errors**) and `StarChart3D.Tests` passed **39 / 39** checks.
+
+---
+
+### Commit 10 — Input Lockouts During Autopilot / Route Lock & Route Direction Reversal
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 24 — Block Camera Rotation During Autopilot, Block Ship Controls Under Route Lock, and Add Route Reversal
+> Block mouse and keyboard camera rotation while autopilot/flight animation is running, block manual spaceship steering/throttle/boost when route-guidance lock is active (until arrival or Clear/`F`/`R`), and add `RoutePlanner.Reverse` with a `Reverse` button to flip any planned route's direction.
+
+#### Engineering Critique & Decisions
+1. **Preventing Camera Fighting During True Auto-Pilot:** Previously, dragging with the left mouse button or pressing arrow keys during `StarFlightAnimator` transit mutated `Camera.Yaw`/`Pitch` while `StarFlightAnimator` wasn't locking rotation, or allowed star clicks to interrupt mid-jump. Guarding `_isRotating`, `wasClick`, and arrow-key rotation checks with `!_animator.IsAnimating` keeps autopilot camera slewing smooth and uninterrupted.
+2. **Enforcing Strict Route-Guidance Lock:** Previously, pressing `WASD` broke out of route guidance. Removing manual override inside `UpdateFlightWithRouteGuidance` and gating `OnMouseWheel` throttle behind `!_routeGuidanceLocked` enforces full ship control lockout while locked onto a route corridor, while still allowing deliberate abort via `Clear`, `F`, or `R`.
+3. **Origin-Aware Reversed Autopilot:** When reversing a route (`Vega -> Sol`) while still at `Sol`, `StartRouteAutopilot` checks whether the current position matches `Waypoints[0]` so autopilot either flies `Waypoints[1..]` if already at the start or `Waypoints[0..]` if currently at the opposite end.
+4. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded (**0 warnings, 0 errors**) and `StarChart3D.Tests` passed **42 / 42** assertions.
+
+---
+
+### Commit 11 — Sidebar Card Sizing Balance, Enriched Telemetry & Documentation Sync
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 25 — Balance Active Star System vs. Local Stars Panel Sizing and Sync Documentation
+> Fix the sidebar layout where the Active Star System telemetry card (`94 px`) clipped wrapped details while the Local Stars list (`DockStyle.Fill`) occupied excessive vertical space for only 8 rows, enrich `StarTelemetry.FormatSummary` with visual/absolute magnitudes and light-year XYZ coordinates, display the planned waypoint chain cleanly, and synchronize `README.md`, `index.md`, and XML doc comments.
+
+#### Engineering Critique & Decisions
+1. **Snug Sizing for Fixed-Count List vs. Variable Text Card:** Because `LOCAL STARS` strictly renders the 8 nearest neighbours, using `DockStyle.Fill` on `_localStarsListView` wasted ~200 px of vertical space below the 8th row while starving `_telemetryCard`. Assigning `_telemetryCard` `Height = 148`, `_localStarsListView` `DockStyle.Top` (`Height = 186`), and `_routePlannerCard` `DockStyle.Fill` with an anchored `_routeStatusLabel` eliminates telemetry clipping, keeps the 8-row list compact without scrollbars, and shows full multi-hop waypoint chains cleanly.
+2. **Documentation Integrity Across Deliverables:** Synchronized class lists, control mappings, and verification counts (`42` assertions) in `README.md` and `index.md` without altering assignment marking placeholders.
+3. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded (**0 warnings, 0 errors**) and `StarChart3D.Tests` passed **42 / 42** checks.
