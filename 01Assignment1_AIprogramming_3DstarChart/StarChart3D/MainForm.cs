@@ -57,7 +57,7 @@ public class MainForm : Form
     {
         Text = "3D Star Chart & Astrogation Suite — ASE Component 1";
         Size = new Size(1420, 840);
-        MinimumSize = new Size(1100, 650);
+        MinimumSize = new Size(1120, 720);
         BackColor = BgDeep;
         ForeColor = Color.White;
         StartPosition = FormStartPosition.CenterScreen;
@@ -191,7 +191,7 @@ public class MainForm : Form
         _navPanel = new Panel
         {
             Dock = DockStyle.Right,
-            Width = 384,
+            Width = 396,
             Padding = new Padding(10),
             BackColor = BgPanel
         };
@@ -201,32 +201,33 @@ public class MainForm : Form
             e.Graphics.DrawLine(pen, 0, 0, 0, _navPanel.Height);
         };
 
-        _telemetryCard = CreateCardPanel(DockStyle.Top, 94);
-        _telemetryCard.Padding = new Padding(10, 8, 10, 8);
+        _telemetryCard = CreateCardPanel(DockStyle.Top, 148);
+        _telemetryCard.Padding = new Padding(10, 8, 10, 10);
 
         var telemetryTag = new Label
         {
             Dock = DockStyle.Top,
-            Height = 14,
+            Height = 15,
             ForeColor = Color.FromArgb(120, 155, 200),
-            Font = new Font("Segoe UI", 7.25f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 7.5f, FontStyle.Bold),
             Text = "ACTIVE STAR SYSTEM"
         };
 
         _currentSystemHeaderLabel = new Label
         {
             Dock = DockStyle.Top,
-            Height = 24,
+            Height = 26,
             ForeColor = AccentGold,
-            Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 11f, FontStyle.Bold),
             Text = "Sol"
         };
 
         _currentSystemDetailsLabel = new Label
         {
             Dock = DockStyle.Fill,
+            Padding = new Padding(0, 4, 0, 0),
             ForeColor = Color.FromArgb(195, 214, 238),
-            Font = new Font("Consolas", 8.25f),
+            Font = new Font("Consolas", 8.5f),
             Text = "Spec: - | Temp: - | Lum: -"
         };
 
@@ -237,14 +238,14 @@ public class MainForm : Form
         _localStarsTitleLabel = new Label
         {
             Dock = DockStyle.Top,
-            Height = 28,
-            Padding = new Padding(2, 8, 0, 0),
+            Height = 30,
+            Padding = new Padding(2, 10, 0, 2),
             ForeColor = AccentCyan,
             Font = new Font("Segoe UI", 9f, FontStyle.Bold),
             Text = "LOCAL STARS (8 NEAREST — CLICK TO FLY)"
         };
 
-        _returnToSolButton = CreateCommandButton("Return to Sol", 34, Color.FromArgb(26, 44, 72), Color.FromArgb(65, 105, 165));
+        _returnToSolButton = CreateCommandButton("Return to Sol", 36, Color.FromArgb(26, 44, 72), Color.FromArgb(65, 105, 165));
         _returnToSolButton.Dock = DockStyle.Bottom;
         _returnToSolButton.Font = new Font("Segoe UI", 9.25f, FontStyle.Bold);
         _returnToSolButton.Click += (_, _) =>
@@ -258,13 +259,13 @@ public class MainForm : Form
             _viewport.Focus();
         };
 
-        _routePlannerCard = CreateCardPanel(DockStyle.Bottom, 186);
-        _routePlannerCard.Padding = new Padding(10, 8, 10, 8);
+        _routePlannerCard = CreateCardPanel(DockStyle.Fill, 220);
+        _routePlannerCard.Padding = new Padding(10, 8, 10, 10);
 
         var plannerHeader = new Label
         {
             Location = new Point(10, 8),
-            Size = new Size(340, 18),
+            Size = new Size(354, 18),
             ForeColor = AccentGold,
             Font = new Font("Segoe UI", 9f, FontStyle.Bold),
             Text = "A* JUMP ROUTE PLANNER & AUTO-PILOT"
@@ -273,7 +274,7 @@ public class MainForm : Form
         _searchTextBox = new TextBox
         {
             Location = new Point(10, 32),
-            Width = 224,
+            Width = 236,
             BackColor = BgDeep,
             ForeColor = Color.WhiteSmoke,
             BorderStyle = BorderStyle.FixedSingle,
@@ -285,7 +286,7 @@ public class MainForm : Form
 
         var rangeLabel = new Label
         {
-            Location = new Point(240, 35),
+            Location = new Point(252, 35),
             Size = new Size(46, 20),
             ForeColor = Color.FromArgb(175, 200, 232),
             Font = new Font("Segoe UI", 8.5f),
@@ -294,7 +295,7 @@ public class MainForm : Form
 
         _jumpRangeInput = new NumericUpDown
         {
-            Location = new Point(288, 32),
+            Location = new Point(300, 32),
             Width = 64,
             Minimum = 4,
             Maximum = 500,
@@ -306,30 +307,30 @@ public class MainForm : Form
             Font = new Font("Segoe UI", 9.25f)
         };
 
-        _goToStarButton = CreateCommandButton("Go To", 108, Color.FromArgb(42, 74, 118), Color.FromArgb(85, 145, 210));
+        _goToStarButton = CreateCommandButton("Go To", 114, Color.FromArgb(42, 74, 118), Color.FromArgb(85, 145, 210));
         _goToStarButton.Location = new Point(10, 64);
         _goToStarButton.Height = 28;
         _goToStarButton.Click += (_, _) => ExecuteGoToStar();
 
-        _planRouteButton = CreateCommandButton("Plan Route", 112, Color.FromArgb(30, 62, 102), Color.FromArgb(75, 130, 195));
-        _planRouteButton.Location = new Point(124, 64);
+        _planRouteButton = CreateCommandButton("Plan Route", 114, Color.FromArgb(30, 62, 102), Color.FromArgb(75, 130, 195));
+        _planRouteButton.Location = new Point(130, 64);
         _planRouteButton.Height = 28;
         _planRouteButton.Click += (_, _) => ExecutePlanRoute();
 
-        _reverseRouteButton = CreateCommandButton("Reverse", 110, Color.FromArgb(52, 56, 92), Color.FromArgb(105, 115, 175));
-        _reverseRouteButton.Location = new Point(242, 64);
+        _reverseRouteButton = CreateCommandButton("Reverse", 114, Color.FromArgb(52, 56, 92), Color.FromArgb(105, 115, 175));
+        _reverseRouteButton.Location = new Point(250, 64);
         _reverseRouteButton.Height = 28;
         _reverseRouteButton.Enabled = false;
         _reverseRouteButton.Click += (_, _) => ExecuteReverseRoute();
 
-        _autopilotButton = CreateCommandButton("True Auto-Pilot", 226, Color.FromArgb(20, 88, 86), Color.FromArgb(60, 165, 155));
+        _autopilotButton = CreateCommandButton("True Auto-Pilot", 234, Color.FromArgb(20, 88, 86), Color.FromArgb(60, 165, 155));
         _autopilotButton.Location = new Point(10, 98);
         _autopilotButton.Height = 28;
         _autopilotButton.Enabled = false;
         _autopilotButton.Click += (_, _) => StartRouteAutopilot();
 
-        _clearRouteButton = CreateCommandButton("Clear", 110, Color.FromArgb(34, 40, 56), BorderSubtle);
-        _clearRouteButton.Location = new Point(242, 98);
+        _clearRouteButton = CreateCommandButton("Clear", 114, Color.FromArgb(34, 40, 56), BorderSubtle);
+        _clearRouteButton.Location = new Point(250, 98);
         _clearRouteButton.Height = 28;
         _clearRouteButton.Click += (_, _) =>
         {
@@ -340,7 +341,8 @@ public class MainForm : Form
         _routeStatusLabel = new Label
         {
             Location = new Point(10, 134),
-            Size = new Size(342, 44),
+            Size = new Size(354, 74),
+            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
             ForeColor = Color.FromArgb(180, 208, 238),
             Font = new Font("Consolas", 8.25f),
             Text = "Enter a destination star and jump range."
@@ -359,7 +361,8 @@ public class MainForm : Form
 
         _localStarsListView = new ListView
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
+            Height = 186,
             View = View.Details,
             OwnerDraw = true,
             HeaderStyle = ColumnHeaderStyle.Nonclickable,
@@ -371,9 +374,9 @@ public class MainForm : Form
             ForeColor = Color.WhiteSmoke,
             Font = new Font("Consolas", 8.75f)
         };
-        _localStarsListView.Columns.Add("Star", 136);
+        _localStarsListView.Columns.Add("Star", 146);
         _localStarsListView.Columns.Add("Spec", 50);
-        _localStarsListView.Columns.Add("Dist(ly)", 62, HorizontalAlignment.Right);
+        _localStarsListView.Columns.Add("Dist(ly)", 64, HorizontalAlignment.Right);
         _localStarsListView.Columns.Add("Brg(°)", 54, HorizontalAlignment.Right);
         _localStarsListView.Columns.Add("Path(°)", 56, HorizontalAlignment.Right);
 
@@ -425,9 +428,14 @@ public class MainForm : Form
             }
         };
 
-        _navPanel.Controls.Add(_localStarsListView);
+        var plannerSpacer = new Panel { Dock = DockStyle.Top, Height = 8, BackColor = BgPanel };
+        var returnSpacer = new Panel { Dock = DockStyle.Bottom, Height = 8, BackColor = BgPanel };
+
         _navPanel.Controls.Add(_routePlannerCard);
+        _navPanel.Controls.Add(returnSpacer);
         _navPanel.Controls.Add(_returnToSolButton);
+        _navPanel.Controls.Add(plannerSpacer);
+        _navPanel.Controls.Add(_localStarsListView);
         _navPanel.Controls.Add(_localStarsTitleLabel);
         _navPanel.Controls.Add(_telemetryCard);
 
@@ -734,9 +742,7 @@ public class MainForm : Form
         _viewport.PlannedRoute = result.Waypoints;
         _autopilotButton.Enabled = result.HopCount > 0;
         _reverseRouteButton.Enabled = result.HopCount > 0;
-        _routeStatusLabel.Text =
-            $"Route {result.Waypoints[0].DisplayName} -> {destination.DisplayName}: {result.HopCount} hop(s), {result.TotalDistanceLightYears:F2} ly.\n" +
-            $"Click True Auto-Pilot or fly near line in Flight Mode.";
+        _routeStatusLabel.Text = FormatRouteStatus("Route", result);
         _viewport.Focus();
     }
 
@@ -751,10 +757,19 @@ public class MainForm : Form
         _activePlannedRoute = RoutePlanner.Reverse(_activePlannedRoute);
         _viewport.PlannedRoute = _activePlannedRoute.Waypoints;
         _viewport.CompassTargetStar = _activePlannedRoute.Waypoints[^1];
-        _routeStatusLabel.Text =
-            $"Reversed: {_activePlannedRoute.Waypoints[0].DisplayName} -> {_activePlannedRoute.Waypoints[^1].DisplayName} " +
-            $"({_activePlannedRoute.HopCount} hop(s), {_activePlannedRoute.TotalDistanceLightYears:F2} ly).";
+        _routeStatusLabel.Text = FormatRouteStatus("Reversed", _activePlannedRoute);
         _viewport.Focus();
+    }
+
+    private static string FormatRouteStatus(string prefix, PlannedRouteResult route)
+    {
+        string originName = route.Waypoints[0].DisplayName;
+        string destName = route.Waypoints[^1].DisplayName;
+        string chain = string.Join(" -> ", route.Waypoints.Select(w => w.DisplayName));
+        return
+            $"{prefix}: {originName} -> {destName} ({route.HopCount} hop(s), {route.TotalDistanceLightYears:F2} ly)\n" +
+            $"Waypoints: {chain}\n" +
+            $"Click True Auto-Pilot or fly near line in Flight Mode.";
     }
 
     private void StartRouteAutopilot()

@@ -1265,3 +1265,18 @@ public static double? EstimateTemperatureKelvin(double? colorIndex)
 2. **Enforcing Strict Route-Guidance Lock:** Previously, pressing `WASD` broke out of route guidance. Removing manual override inside `UpdateFlightWithRouteGuidance` and gating `OnMouseWheel` throttle behind `!_routeGuidanceLocked` enforces full ship control lockout while locked onto a route corridor, while still allowing deliberate abort via `Clear`, `F`, or `R`.
 3. **Origin-Aware Reversed Autopilot:** When reversing a route (`Vega -> Sol`) while still at `Sol`, `StartRouteAutopilot` checks whether the current position matches `Waypoints[0]` so autopilot either flies `Waypoints[1..]` if already at the start or `Waypoints[0..]` if currently at the opposite end.
 4. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded (**0 warnings, 0 errors**) and `StarChart3D.Tests` passed **42 / 42** assertions.
+
+---
+
+### Commit 11 — Sidebar Card Sizing Balance, Enriched Telemetry & Documentation Sync
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature4-additional-facilities`
+
+#### Prompt 25 — Balance Active Star System vs. Local Stars Panel Sizing and Sync Documentation
+> Fix the sidebar layout where the Active Star System telemetry card (`94 px`) clipped wrapped details while the Local Stars list (`DockStyle.Fill`) occupied excessive vertical space for only 8 rows, enrich `StarTelemetry.FormatSummary` with visual/absolute magnitudes and light-year XYZ coordinates, display the planned waypoint chain cleanly, and synchronize `README.md`, `index.md`, and XML doc comments.
+
+#### Engineering Critique & Decisions
+1. **Snug Sizing for Fixed-Count List vs. Variable Text Card:** Because `LOCAL STARS` strictly renders the 8 nearest neighbours, using `DockStyle.Fill` on `_localStarsListView` wasted ~200 px of vertical space below the 8th row while starving `_telemetryCard`. Assigning `_telemetryCard` `Height = 148`, `_localStarsListView` `DockStyle.Top` (`Height = 186`), and `_routePlannerCard` `DockStyle.Fill` with an anchored `_routeStatusLabel` eliminates telemetry clipping, keeps the 8-row list compact without scrollbars, and shows full multi-hop waypoint chains cleanly.
+2. **Documentation Integrity Across Deliverables:** Synchronized class lists, control mappings, and verification counts (`42` assertions) in `README.md` and `index.md` without altering assignment marking placeholders.
+3. **Verification:** `dotnet build --no-restore -m:1 StarChart3D.sln` succeeded (**0 warnings, 0 errors**) and `StarChart3D.Tests` passed **42 / 42** checks.

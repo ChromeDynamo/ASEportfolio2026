@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace StarChart3D;
 
 /// <summary>
@@ -30,7 +32,9 @@ public static class StarTelemetry
     }
 
     /// <summary>
-    /// Formats a multi-line astronomical telemetry summary for the supplied <see cref="Star"/>.
+    /// Formats a multi-line astronomical telemetry summary for the supplied <see cref="Star"/>,
+    /// including spectral class, effective temperature, solar luminosity, visual/absolute magnitude,
+    /// heliocentric distance/coordinates, and catalogue cross-references.
     /// </summary>
     public static string FormatSummary(Star star)
     {
@@ -50,9 +54,11 @@ public static class StarTelemetry
         if (!string.IsNullOrWhiteSpace(star.Gl)) refs.Add(star.Gl);
         string refLine = refs.Count > 0 ? string.Join(" | ", refs) : $"HYG {star.Id}";
 
+        Vector3 posLy = star.PositionLightYears;
         return
             $"Spec: {spec} | Temp: ~{tempText} | Lum: {lumText}\n" +
-            $"Sol Dist: {star.DistanceLightYears:F2} ly | RA {star.RightAscension:F2}h Dec {star.Declination:+0.0;-0.0;0.0}°\n" +
+            $"Mag: {star.Magnitude:F2} (Abs {star.AbsoluteMagnitude:F2}) | Sol Dist: {star.DistanceLightYears:F2} ly\n" +
+            $"RA {star.RightAscension:F2}h | Dec {star.Declination:+0.0;-0.0;0.0}° | XYZ ({posLy.X:F1}, {posLy.Y:F1}, {posLy.Z:F1}) ly\n" +
             $"Refs: {refLine}";
     }
 }
