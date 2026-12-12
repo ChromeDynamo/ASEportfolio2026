@@ -7,7 +7,7 @@ Fill in your details and get them correct, delete this line when done. Correctly
 # Course: Computing
 # Tutor: Ankit Thapa
 
-### [YouTube Demo Link for Assignment1](https://insertYourLinkHere)
+### [YouTube Demo Link for Assignment1](https://youtu.be/FgZu1IMCTrg))
 
 ### [YouTube Demo Link for Assignment2](https://insertYourLinkHere)
 
