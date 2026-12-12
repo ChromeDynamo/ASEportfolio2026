@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Numerics;
 using Timer = System.Windows.Forms.Timer;
@@ -6,24 +7,63 @@ using Timer = System.Windows.Forms.Timer;
 namespace StarChart3D;
 
 /// <summary>
-/// Double-buffered 3D viewport control that projects and renders stars from a <see cref="StarCollection"/>
-/// using a <see cref="Camera3D"/> perspective camera, supporting mouse and keyboard zoom, pan, and scan controls.
+/// Double-buffered 3D viewport control that projects and renders stars from a <see cref="StarCollection"/>,
+/// supports mouse/keyboard navigation, and drives smooth 3D flight animations.
 /// </summary>
 public sealed class StarViewportPanel : Panel
 {
     private const int MaxLabelsPerFrame = 85;
 
     private StarCollection? _starCollection;
+    private Star? _currentStar;
     private bool _properNamesOnly;
     private bool _showStarNames = true;
+    private bool _showSpaceDust = true;
     private readonly List<ProjectedStar> _projectedBuffer = new(4096);
     private readonly List<RectangleF> _placedLabelBounds = new(MaxLabelsPerFrame);
 
+    private readonly StarFlightAnimator _animator = new();
+    private readonly SpaceDustField _dustField = new();
     private readonly HashSet<Keys> _pressedKeys = [];
-    private readonly Timer _inputTimer;
+    private readonly Timer _frameTimer;
+    private readonly Stopwatch _frameClock = Stopwatch.StartNew();
+    private double _lastFrameTimeSeconds;
+    private Vector3 _lastCameraEyePosition;
+
     private Point _lastMousePosition;
+    private Point _mouseDownPosition;
     private bool _isRotating;
     private bool _isPanning;
+
+    // Cached GDI+ resources reused across 60 FPS repaints to avoid per-frame allocations.
+    private readonly Font _labelFont = new("Segoe UI", 8.25f, FontStyle.Regular);
+    private readonly Font _boldLabelFont = new("Segoe UI", 8.75f, FontStyle.Bold);
+    private readonly Font _legendTitleFont = new("Segoe UI", 8.5f, FontStyle.Bold);
+    private readonly Font _controlsFont = new("Consolas", 8f, FontStyle.Regular);
+    private readonly Font _hudFont = new("Consolas", 9.5f, FontStyle.Regular);
+    private readonly SolidBrush _coreBrush = new(Color.White);
+    private readonly SolidBrush _haloBrush = new(Color.FromArgb(70, 180, 210, 255));
+    private readonly SolidBrush _properBrush = new(Color.FromArgb(225, 225, 240, 255));
+    private readonly SolidBrush _catalogueBrush = new(Color.FromArgb(165, 165, 195, 225));
+    private readonly SolidBrush _highlightBrush = new(Color.FromArgb(255, 255, 230, 140));
+    private readonly SolidBrush _overlayBgBrush = new(Color.FromArgb(150, 12, 16, 28));
+    private readonly SolidBrush _overlayTextBrush = new(Color.FromArgb(220, 220, 235, 250));
+    private readonly SolidBrush _hudBrush = new(Color.FromArgb(200, 170, 200, 240));
+    private readonly Pen _overlayBorderPen = new(Color.FromArgb(90, 100, 130, 180));
+    private readonly Pen _reticlePen = new(Color.FromArgb(200, 110, 220, 255), 1.4f);
+    private readonly Pen _destReticlePen = new(Color.FromArgb(220, 255, 215, 95), 1.5f);
+    private readonly Pen _originPen = new(Color.FromArgb(80, 100, 180, 255), 1f);
+    private readonly Pen _trajectoryPen = new(Color.FromArgb(140, 120, 210, 255), 1.2f) { DashStyle = DashStyle.Dash };
+
+    /// <summary>
+    /// Occurs when a flight animation completes and arrives at a destination star.
+    /// </summary>
+    public event EventHandler<Star>? FlightArrived;
+
+    /// <summary>
+    /// Occurs when the user clicks directly on a star in the 3D viewport.
+    /// </summary>
+    public event EventHandler<Star>? StarClicked;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="StarViewportPanel"/> class.
@@ -41,8 +81,11 @@ public sealed class StarViewportPanel : Panel
         TabStop = true;
         BackColor = Color.FromArgb(6, 8, 16);
 
-        _inputTimer = new Timer { Interval = 16 };
-        _inputTimer.Tick += OnInputTimerTick;
+        _lastFrameTimeSeconds = _frameClock.Elapsed.TotalSeconds;
+        _lastCameraEyePosition = Camera.EyePosition;
+        _frameTimer = new Timer { Interval = 16 };
+        _frameTimer.Tick += OnFrameTimerTick;
+        _frameTimer.Start();
     }
 
     /// <summary>
@@ -61,6 +104,21 @@ public sealed class StarViewportPanel : Panel
         set
         {
             _starCollection = value;
+            Invalidate();
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the currently focused/occupied star highlighted in the 3D chart.
+    /// </summary>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Star? CurrentStar
+    {
+        get => _currentStar;
+        set
+        {
+            _currentStar = value;
             Invalidate();
         }
     }
@@ -104,11 +162,71 @@ public sealed class StarViewportPanel : Panel
     }
 
     /// <summary>
+    /// Gets or sets a value indicating whether 3D ambient space-dust motion particles are rendered.
+    /// </summary>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool ShowSpaceDust
+    {
+        get => _showSpaceDust;
+        set
+        {
+            if (_showSpaceDust == value)
+            {
+                return;
+            }
+            _showSpaceDust = value;
+            if (_showSpaceDust)
+            {
+                EnsureFrameTimerRunning();
+            }
+            else
+            {
+                UpdateTimerActivity();
+            }
+            Invalidate();
+        }
+    }
+
+    /// <summary>
+    /// Plays the introductory 3D approach animation toward the specified initial star system.
+    /// </summary>
+    /// <param name="initialStar">Initial star system (typically Sol).</param>
+    public void PlayIntroAnimation(Star initialStar)
+    {
+        ArgumentNullException.ThrowIfNull(initialStar);
+        _currentStar = initialStar;
+        _animator.StartIntroApproach(initialStar, Camera);
+        EnsureFrameTimerRunning();
+        Invalidate();
+    }
+
+    /// <summary>
+    /// Smoothly animates the 3D camera from its current target to <paramref name="destination"/>.
+    /// </summary>
+    /// <param name="destination">Destination star to travel to.</param>
+    public void FlyToStar(Star destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        float jumpDistance = Vector3.Distance(Camera.Target, destination.PositionLightYears);
+        float duration = Math.Clamp(1.2f + jumpDistance * 0.035f, 1.3f, 3.6f);
+        _animator.StartFlightToStar(destination, Camera, arrivalDistanceLightYears: 8.5f, durationSeconds: duration);
+        EnsureFrameTimerRunning();
+        Invalidate();
+    }
+
+    /// <summary>
     /// Resets the camera back to its default Sol-centered view.
     /// </summary>
     public void ResetCamera()
     {
+        _animator.Cancel();
         Camera.Reset();
+        if (_currentStar is not null)
+        {
+            Camera.Target = _currentStar.PositionLightYears;
+        }
+        UpdateTimerActivity();
         Invalidate();
     }
 
@@ -131,11 +249,7 @@ public sealed class StarViewportPanel : Panel
         }
 
         _pressedKeys.Add(keyCode);
-        if (!_inputTimer.Enabled)
-        {
-            _inputTimer.Start();
-        }
-
+        EnsureFrameTimerRunning();
         return true;
     }
 
@@ -146,10 +260,7 @@ public sealed class StarViewportPanel : Panel
     public void HandleCameraKeyUp(Keys keyCode)
     {
         _pressedKeys.Remove(keyCode);
-        if (_pressedKeys.Count == 0 && _inputTimer.Enabled)
-        {
-            _inputTimer.Stop();
-        }
+        UpdateTimerActivity();
     }
 
     /// <inheritdoc />
@@ -165,10 +276,12 @@ public sealed class StarViewportPanel : Panel
         base.OnMouseDown(e);
         Focus();
         _lastMousePosition = e.Location;
+        _mouseDownPosition = e.Location;
 
         bool shiftHeld = (ModifierKeys & Keys.Shift) == Keys.Shift;
         if (e.Button == MouseButtons.Right || e.Button == MouseButtons.Middle || (e.Button == MouseButtons.Left && shiftHeld))
         {
+            _animator.Cancel();
             _isPanning = true;
             Cursor = Cursors.SizeAll;
         }
@@ -210,9 +323,24 @@ public sealed class StarViewportPanel : Panel
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        bool wasClick = e.Button == MouseButtons.Left &&
+                        _isRotating &&
+                        Math.Abs(e.X - _mouseDownPosition.X) <= 4 &&
+                        Math.Abs(e.Y - _mouseDownPosition.Y) <= 4;
+
         _isRotating = false;
         _isPanning = false;
         Cursor = Cursors.Default;
+
+        if (wasClick)
+        {
+            Star? picked = PickStarAt(e.Location);
+            if (picked is not null && !ReferenceEquals(picked, _currentStar))
+            {
+                StarClicked?.Invoke(this, picked);
+                FlyToStar(picked);
+            }
+        }
     }
 
     /// <inheritdoc />
@@ -254,7 +382,7 @@ public sealed class StarViewportPanel : Panel
     {
         base.OnLostFocus(e);
         _pressedKeys.Clear();
-        _inputTimer.Stop();
+        UpdateTimerActivity();
     }
 
     /// <inheritdoc />
@@ -277,8 +405,7 @@ public sealed class StarViewportPanel : Panel
         // Draw far-to-near so closer bright stars render cleanly on top of distant background stars.
         _projectedBuffer.Sort((a, b) => b.Depth.CompareTo(a.Depth));
 
-        using var coreBrush = new SolidBrush(Color.White);
-        using var haloBrush = new SolidBrush(Color.FromArgb(70, 180, 210, 255));
+        DrawFlightTrajectory(g);
 
         foreach (ProjectedStar item in _projectedBuffer)
         {
@@ -286,22 +413,29 @@ public sealed class StarViewportPanel : Panel
             if (r >= 2.2f)
             {
                 float haloRadius = r * 2.1f;
-                haloBrush.Color = Color.FromArgb(Math.Min(75, item.Color.A / 3), item.Color.R, item.Color.G, item.Color.B);
+                _haloBrush.Color = Color.FromArgb(Math.Min(75, item.Color.A / 3), item.Color.R, item.Color.G, item.Color.B);
                 g.FillEllipse(
-                    haloBrush,
+                    _haloBrush,
                     item.Screen.X - haloRadius,
                     item.Screen.Y - haloRadius,
                     haloRadius * 2f,
                     haloRadius * 2f);
             }
 
-            coreBrush.Color = item.Color;
+            _coreBrush.Color = item.Color;
             g.FillEllipse(
-                coreBrush,
+                _coreBrush,
                 item.Screen.X - r,
                 item.Screen.Y - r,
                 r * 2f,
                 r * 2f);
+        }
+
+        DrawCurrentStarReticle(g);
+
+        if (_showSpaceDust)
+        {
+            _dustField.Render(g, Camera, Width, Height, _animator.CurrentVelocityLightYearsPerSec);
         }
 
         if (_showStarNames)
@@ -319,21 +453,93 @@ public sealed class StarViewportPanel : Panel
     {
         if (disposing)
         {
-            _inputTimer.Stop();
-            _inputTimer.Tick -= OnInputTimerTick;
-            _inputTimer.Dispose();
+            _frameTimer.Stop();
+            _frameTimer.Tick -= OnFrameTimerTick;
+            _frameTimer.Dispose();
+
+            _labelFont.Dispose();
+            _boldLabelFont.Dispose();
+            _legendTitleFont.Dispose();
+            _controlsFont.Dispose();
+            _hudFont.Dispose();
+            _coreBrush.Dispose();
+            _haloBrush.Dispose();
+            _properBrush.Dispose();
+            _catalogueBrush.Dispose();
+            _highlightBrush.Dispose();
+            _overlayBgBrush.Dispose();
+            _overlayTextBrush.Dispose();
+            _hudBrush.Dispose();
+            _overlayBorderPen.Dispose();
+            _reticlePen.Dispose();
+            _destReticlePen.Dispose();
+            _originPen.Dispose();
+            _trajectoryPen.Dispose();
         }
         base.Dispose(disposing);
     }
 
-    private void OnInputTimerTick(object? sender, EventArgs e)
+    private void EnsureFrameTimerRunning()
     {
-        if (_pressedKeys.Count == 0)
+        if (!_frameTimer.Enabled)
         {
-            _inputTimer.Stop();
-            return;
+            _lastFrameTimeSeconds = _frameClock.Elapsed.TotalSeconds;
+            _frameTimer.Start();
+        }
+    }
+
+    private void UpdateTimerActivity()
+    {
+        if (!_showSpaceDust && !_animator.IsAnimating && _pressedKeys.Count == 0 && _frameTimer.Enabled)
+        {
+            _frameTimer.Stop();
+        }
+    }
+
+    private void OnFrameTimerTick(object? sender, EventArgs e)
+    {
+        double now = _frameClock.Elapsed.TotalSeconds;
+        float deltaSeconds = (float)Math.Clamp(now - _lastFrameTimeSeconds, 0.001, 0.1);
+        _lastFrameTimeSeconds = now;
+
+        bool changed = false;
+
+        if (_animator.IsAnimating)
+        {
+            bool arrived = _animator.Update(deltaSeconds, Camera);
+            changed = true;
+            if (arrived && _animator.DestinationStar is { } dest)
+            {
+                _currentStar = dest;
+                FlightArrived?.Invoke(this, dest);
+            }
         }
 
+        if (_pressedKeys.Count > 0)
+        {
+            changed |= ApplyKeyboardMovement();
+        }
+
+        Vector3 currentEye = Camera.EyePosition;
+        Vector3 eyeDelta = currentEye - _lastCameraEyePosition;
+        _lastCameraEyePosition = currentEye;
+
+        if (_showSpaceDust)
+        {
+            _dustField.Update(deltaSeconds, Camera, eyeDelta);
+            changed = true;
+        }
+
+        UpdateTimerActivity();
+
+        if (changed)
+        {
+            Invalidate();
+        }
+    }
+
+    private bool ApplyKeyboardMovement()
+    {
         const float rotateStep = 0.032f;
         float panStep = MathF.Max(0.12f, Camera.Distance * 0.022f);
         bool changed = false;
@@ -342,6 +548,14 @@ public sealed class StarViewportPanel : Panel
         if (_pressedKeys.Contains(Keys.Right)) { Camera.Rotate(rotateStep, 0f); changed = true; }
         if (_pressedKeys.Contains(Keys.Up))    { Camera.Rotate(0f, rotateStep); changed = true; }
         if (_pressedKeys.Contains(Keys.Down))  { Camera.Rotate(0f, -rotateStep); changed = true; }
+
+        bool panKey = _pressedKeys.Contains(Keys.A) || _pressedKeys.Contains(Keys.D) ||
+                      _pressedKeys.Contains(Keys.W) || _pressedKeys.Contains(Keys.S) ||
+                      _pressedKeys.Contains(Keys.Q) || _pressedKeys.Contains(Keys.E);
+        if (panKey)
+        {
+            _animator.Cancel();
+        }
 
         if (_pressedKeys.Contains(Keys.A)) { Camera.Pan(-panStep, 0f); changed = true; }
         if (_pressedKeys.Contains(Keys.D)) { Camera.Pan(panStep, 0f); changed = true; }
@@ -362,10 +576,7 @@ public sealed class StarViewportPanel : Panel
             changed = true;
         }
 
-        if (changed)
-        {
-            Invalidate();
-        }
+        return changed;
     }
 
     private static bool IsCameraControlKey(Keys key) => key is
@@ -423,20 +634,14 @@ public sealed class StarViewportPanel : Panel
     {
         _placedLabelBounds.Clear();
 
-        // Prioritize Sol, proper-named stars, then nearest/brightest stars to prevent text clutter.
         List<ProjectedStar> labelCandidates = _projectedBuffer
             .Where(p => p.Screen.X >= 8f && p.Screen.X <= Width - 80f && p.Screen.Y >= 8f && p.Screen.Y <= Height - 40f)
-            .OrderByDescending(p => p.Star.Id == 0 ? 10_000f : 0f)
+            .OrderByDescending(p => ReferenceEquals(p.Star, _currentStar) ? 20_000f : 0f)
+            .ThenByDescending(p => p.Star.Id == 0 ? 10_000f : 0f)
             .ThenByDescending(p => p.Star.HasProperName ? 1_000f : 0f)
             .ThenBy(p => p.Depth + (float)p.Star.AbsoluteMagnitude * 2.5f)
             .Take(MaxLabelsPerFrame * 4)
             .ToList();
-
-        using var labelFont = new Font("Segoe UI", 8.25f, FontStyle.Regular);
-        using var solFont = new Font("Segoe UI", 8.75f, FontStyle.Bold);
-        using var properBrush = new SolidBrush(Color.FromArgb(225, 225, 240, 255));
-        using var catalogueBrush = new SolidBrush(Color.FromArgb(165, 165, 195, 225));
-        using var solBrush = new SolidBrush(Color.FromArgb(255, 255, 230, 140));
 
         int drawn = 0;
         foreach (ProjectedStar item in labelCandidates)
@@ -446,7 +651,8 @@ public sealed class StarViewportPanel : Panel
                 break;
             }
 
-            Font font = item.Star.Id == 0 ? solFont : labelFont;
+            bool isFocus = ReferenceEquals(item.Star, _currentStar) || item.Star.Id == 0;
+            Font font = isFocus ? _boldLabelFont : _labelFont;
             string text = item.Star.DisplayName;
             SizeF size = g.MeasureString(text, font);
 
@@ -459,14 +665,71 @@ public sealed class StarViewportPanel : Panel
                 continue;
             }
 
-            Brush brush = item.Star.Id == 0
-                ? solBrush
-                : (item.Star.HasProperName ? properBrush : catalogueBrush);
+            Brush brush = isFocus
+                ? _highlightBrush
+                : (item.Star.HasProperName ? _properBrush : _catalogueBrush);
 
             g.DrawString(text, font, brush, lx, ly);
             _placedLabelBounds.Add(rect);
             drawn++;
         }
+    }
+
+    private void DrawCurrentStarReticle(Graphics g)
+    {
+        if (_currentStar is null ||
+            !Camera.TryProject(_currentStar.PositionLightYears, Width, Height, out PointF p, out _))
+        {
+            return;
+        }
+
+        g.DrawEllipse(_reticlePen, p.X - 11f, p.Y - 11f, 22f, 22f);
+    }
+
+    private void DrawFlightTrajectory(Graphics g)
+    {
+        if (!_animator.IsAnimating || _animator.DestinationStar is not { } dest)
+        {
+            return;
+        }
+
+        if (Camera.TryProject(dest.PositionLightYears, Width, Height, out PointF destScreen, out _))
+        {
+            g.DrawEllipse(_destReticlePen, destScreen.X - 13f, destScreen.Y - 13f, 26f, 26f);
+
+            if (_currentStar is not null &&
+                !ReferenceEquals(_currentStar, dest) &&
+                Camera.TryProject(_currentStar.PositionLightYears, Width, Height, out PointF originScreen, out _))
+            {
+                g.DrawLine(_trajectoryPen, originScreen, destScreen);
+            }
+        }
+    }
+
+    private Star? PickStarAt(Point location)
+    {
+        const float maxPickRadiusSq = 14f * 14f;
+        Star? best = null;
+        float bestScore = float.MaxValue;
+
+        foreach (ProjectedStar item in _projectedBuffer)
+        {
+            float dx = item.Screen.X - location.X;
+            float dy = item.Screen.Y - location.Y;
+            float distSq = dx * dx + dy * dy;
+            if (distSq <= maxPickRadiusSq)
+            {
+                // Prefer stars closest to the cursor, using camera depth as tiebreaker.
+                float score = distSq + item.Depth * 0.01f;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    best = item.Star;
+                }
+            }
+        }
+
+        return best;
     }
 
     private bool OverlapsExistingLabel(RectangleF candidate)
@@ -503,23 +766,16 @@ public sealed class StarViewportPanel : Panel
         float boxWidth = 178f;
         float boxHeight = 26f + SpectralColorMapper.LegendEntries.Count * rowHeight;
 
-        using var bgBrush = new SolidBrush(Color.FromArgb(150, 12, 16, 28));
-        using var borderPen = new Pen(Color.FromArgb(90, 100, 130, 180));
-        using var titleFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-        using var itemFont = new Font("Segoe UI", 8.25f, FontStyle.Regular);
-        using var textBrush = new SolidBrush(Color.FromArgb(220, 220, 235, 250));
-        using var swatchBrush = new SolidBrush(Color.White);
-
-        g.FillRectangle(bgBrush, boxX, boxY, boxWidth, boxHeight);
-        g.DrawRectangle(borderPen, boxX, boxY, boxWidth, boxHeight);
-        g.DrawString("Spectral Classes", titleFont, textBrush, boxX + 8f, boxY + 6f);
+        g.FillRectangle(_overlayBgBrush, boxX, boxY, boxWidth, boxHeight);
+        g.DrawRectangle(_overlayBorderPen, boxX, boxY, boxWidth, boxHeight);
+        g.DrawString("Spectral Classes", _legendTitleFont, _overlayTextBrush, boxX + 8f, boxY + 6f);
 
         float y = boxY + 25f;
         foreach ((_, string label, Color color) in SpectralColorMapper.LegendEntries)
         {
-            swatchBrush.Color = color;
-            g.FillEllipse(swatchBrush, boxX + 10f, y + 3f, 9f, 9f);
-            g.DrawString(label, itemFont, textBrush, boxX + 25f, y);
+            _coreBrush.Color = color;
+            g.FillEllipse(_coreBrush, boxX + 10f, y + 3f, 9f, 9f);
+            g.DrawString(label, _labelFont, _overlayTextBrush, boxX + 25f, y);
             y += rowHeight;
         }
     }
@@ -535,22 +791,16 @@ public sealed class StarViewportPanel : Panel
             return;
         }
 
-        using var bgBrush = new SolidBrush(Color.FromArgb(150, 12, 16, 28));
-        using var borderPen = new Pen(Color.FromArgb(90, 100, 130, 180));
-        using var titleFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-        using var textFont = new Font("Consolas", 8f, FontStyle.Regular);
-        using var textBrush = new SolidBrush(Color.FromArgb(210, 200, 220, 245));
-
-        g.FillRectangle(bgBrush, boxX, boxY, boxWidth, boxHeight);
-        g.DrawRectangle(borderPen, boxX, boxY, boxWidth, boxHeight);
-        g.DrawString("Controls (Mouse / Keyboard)", titleFont, textBrush, boxX + 8f, boxY + 6f);
+        g.FillRectangle(_overlayBgBrush, boxX, boxY, boxWidth, boxHeight);
+        g.DrawRectangle(_overlayBorderPen, boxX, boxY, boxWidth, boxHeight);
+        g.DrawString("Controls (Mouse / Keyboard)", _legendTitleFont, _overlayTextBrush, boxX + 8f, boxY + 6f);
         g.DrawString(
             "Scan : Left-Drag / Arrow Keys\n" +
             "Pan  : Right-Drag / WASD + Q/E\n" +
             "Zoom : Mouse Wheel / + - PgUp/Dn\n" +
             "Reset: R key or Reset View",
-            textFont,
-            textBrush,
+            _controlsFont,
+            _overlayTextBrush,
             boxX + 8f,
             boxY + 26f);
     }
@@ -562,21 +812,21 @@ public sealed class StarViewportPanel : Panel
             return;
         }
 
-        using var pen = new Pen(Color.FromArgb(80, 100, 180, 255), 1f);
-        g.DrawLine(pen, originScreen.X - 10f, originScreen.Y, originScreen.X + 10f, originScreen.Y);
-        g.DrawLine(pen, originScreen.X, originScreen.Y - 10f, originScreen.X, originScreen.Y + 10f);
+        g.DrawLine(_originPen, originScreen.X - 10f, originScreen.Y, originScreen.X + 10f, originScreen.Y);
+        g.DrawLine(_originPen, originScreen.X, originScreen.Y - 10f, originScreen.X, originScreen.Y + 10f);
     }
 
     private void DrawHudOverlay(Graphics g, int visibleCount)
     {
-        using var font = new Font("Consolas", 9.5f);
-        using var brush = new SolidBrush(Color.FromArgb(200, 170, 200, 240));
         string filterMode = _properNamesOnly ? "Proper Names Only" : "All Stars";
         int totalInMode = _properNamesOnly ? _starCollection?.ProperNamedCount ?? 0 : _starCollection?.Count ?? 0;
+        string flightState = _animator.IsAnimating && _animator.DestinationStar is not null
+            ? $"   |   Approaching {_animator.DestinationStar.DisplayName} ({_animator.Progress * 100f:F0}%)"
+            : string.Empty;
         string hud =
             $"Visible: {visibleCount:N0} / {totalInMode:N0} ({filterMode})   |   " +
-            $"Cam Dist: {Camera.Distance:F1} ly   |   Target: ({Camera.Target.X:F1}, {Camera.Target.Y:F1}, {Camera.Target.Z:F1}) ly";
-        g.DrawString(hud, font, brush, 14f, Height - 28f);
+            $"Cam Dist: {Camera.Distance:F1} ly   |   System: {_currentStar?.DisplayName ?? "Free"}{flightState}";
+        g.DrawString(hud, _hudFont, _hudBrush, 14f, Height - 28f);
     }
 
     private readonly record struct ProjectedStar(

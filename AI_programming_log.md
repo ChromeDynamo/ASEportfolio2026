@@ -774,4 +774,273 @@ private void OnInputTimerTick(object? sender, EventArgs e)
 
 #### Review Question 8 — *Why does `MainForm.Controls.Add` add `_viewport` (`DockStyle.Fill`) before `_topBar` (`DockStyle.Top`)?*
 - **Explanation:** WinForms processes docked controls in reverse z-order (from the back of `Controls` toward index 0). Adding `_viewport` (`DockStyle.Fill`) first and `_topBar` (`DockStyle.Top`) second ensures WinForms reserves the top 42 pixels for `_topBar` first and fills the remaining client rectangle with `_viewport`, rather than letting `_topBar` overlap the top of the 3D viewport.
+
+---
+
+## Feature 3 — 3D Movement (`feature3-3d_movement`)
+
+### Commit 1 — Initial Star System 3D Fly-In Animation (`StarFlightAnimator.cs`)
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature3-3d_movement`
+
+#### Prompt 11 — Implement Smooth 3D Animation Towards the Initial Star System
+> Create `StarFlightAnimator.cs` to animate the 3D camera smoothly toward the initial star system (`Sol`) on startup and dataset switch using cubic ease-in-out interpolation and frame-rate-independent delta timing, plus a Replay Intro button and active system reticle in `StarViewportPanel.cs`.
+
+#### Generated Code (`StarFlightAnimator.cs` & `Camera3D.SetPose`)
+```csharp
+// StarFlightAnimator.cs
+public sealed class StarFlightAnimator
+{
+    private Vector3 _startTarget;
+    private Vector3 _endTarget;
+    private float _startDistance;
+    private float _endDistance;
+    private float _startYaw;
+    private float _endYaw;
+    private float _startPitch;
+    private float _endPitch;
+    private bool _interpolateAngles;
+    private float _durationSeconds;
+    private float _elapsedSeconds;
+
+    public bool IsAnimating { get; private set; }
+    public float Progress => _durationSeconds > 0f ? Math.Clamp(_elapsedSeconds / _durationSeconds, 0f, 1f) : 1f;
+    public Star? DestinationStar { get; private set; }
+    public Vector3 CurrentVelocityLightYearsPerSec { get; private set; }
+
+    public void StartIntroApproach(Star initialStar, Camera3D camera, float durationSeconds = 3.2f)
+    {
+        DestinationStar = initialStar;
+        _startTarget = initialStar.PositionLightYears + new Vector3(-45f, -35f, 18f);
+        _endTarget = initialStar.PositionLightYears;
+        _startDistance = 240f;
+        _endDistance = 18f;
+        _startYaw = -0.35f;
+        _endYaw = 0.6f;
+        _startPitch = 0.65f;
+        _endPitch = 0.32f;
+        _interpolateAngles = true;
+        _durationSeconds = Math.Max(0.4f, durationSeconds);
+        _elapsedSeconds = 0f;
+        IsAnimating = true;
+        camera.SetPose(_startTarget, _startYaw, _startPitch, _startDistance);
+    }
+
+    public bool Update(float deltaSeconds, Camera3D camera)
+    {
+        if (!IsAnimating || deltaSeconds <= 0f) return false;
+
+        Vector3 previousEye = camera.EyePosition;
+        _elapsedSeconds = Math.Min(_elapsedSeconds + deltaSeconds, _durationSeconds);
+        float eased = EaseInOutCubic(Progress);
+
+        Vector3 target = Vector3.Lerp(_startTarget, _endTarget, eased);
+        float distance = float.Lerp(_startDistance, _endDistance, eased);
+        float yaw = _interpolateAngles ? float.Lerp(_startYaw, _endYaw, eased) : camera.Yaw;
+        float pitch = _interpolateAngles ? float.Lerp(_startPitch, _endPitch, eased) : camera.Pitch;
+
+        camera.SetPose(target, yaw, pitch, distance);
+        CurrentVelocityLightYearsPerSec = (camera.EyePosition - previousEye) / Math.Max(deltaSeconds, 0.001f);
+
+        if (_elapsedSeconds >= _durationSeconds)
+        {
+            IsAnimating = false;
+            CurrentVelocityLightYearsPerSec = Vector3.Zero;
+            return true;
+        }
+        return false;
+    }
+
+    private static float EaseInOutCubic(float t) =>
+        t < 0.5f ? 4f * t * t * t : 1f - MathF.Pow(-2f * t + 2f, 3f) * 0.5f;
+}
+```
+
+#### Engineering Critique & Decisions
+1. **Frame-Rate-Independent `Stopwatch` Delta vs. Fixed `16 ms` Assumption:** WinForms `Timer` ticks are not guaranteed to fire every 16 ms when painting 10,306 stars. Measuring real elapsed time with `Stopwatch` (clamped to `[0.001, 0.1]` s) keeps animation duration consistent across varying CPU loads and prevents huge jumps if the window is dragged or paused.
+2. **Unified Frame Timer & Power Efficiency:** Replaced the input-only timer with a single `_frameTimer` in `StarViewportPanel.cs` that automatically stops via `UpdateTimerActivity()` whenever no animation is running and no keys are held, avoiding idle CPU usage.
+3. **Cubic Easing vs. Linear Interpolation:** Linear `Lerp` starts and stops with jarring velocity discontinuities; `EaseInOutCubic` smoothly accelerates away from deep space and decelerates cleanly into orbit around `Sol`.
+4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
+
+---
+
+### Commit 2 — 3D Space Dust Motion Animation (`SpaceDustField.cs`)
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature3-3d_movement`
+
+#### Prompt 12 — Add 3D Dust Animation for Slow-Speed Motion Illusion
+> Create `SpaceDustField.cs` to simulate 180 local 3D dust motes around the camera eye position with seamless spatial wrapping, smooth edge fading, and velocity-scaled streak lines during both ambient slow-speed cruise and active star-to-star flight, plus a `Space Dust` toggle in `MainForm.cs`.
+
+#### Generated Code (`SpaceDustField.cs`)
+```csharp
+public sealed class SpaceDustField
+{
+    private const float HalfExtent = 12f;
+    private const float BoxSize = HalfExtent * 2f;
+    private const float IdleDriftSpeed = 1.8f;
+
+    private readonly Vector3[] _offsets;
+    private readonly float[] _brightness;
+
+    public void Update(float deltaSeconds, Camera3D camera, Vector3 cameraDeltaLightYears)
+    {
+        if (deltaSeconds <= 0f) return;
+
+        Vector3 relativeShift = -cameraDeltaLightYears - camera.Forward * (IdleDriftSpeed * deltaSeconds);
+        for (int i = 0; i < _offsets.Length; i++)
+        {
+            Vector3 p = _offsets[i] + relativeShift;
+            _offsets[i] = new Vector3(WrapAxis(p.X), WrapAxis(p.Y), WrapAxis(p.Z));
+        }
+    }
+
+    public void Render(Graphics g, Camera3D camera, int viewportWidth, int viewportHeight, Vector3 flightVelocityLightYearsPerSec)
+    {
+        // Projects camera-relative dust offsets and draws 3D velocity-aligned streaks or soft motes
+        // with boundary + depth alpha attenuation so particles never pop abruptly.
+    }
+}
+```
+
+#### Engineering Critique & Decisions
+1. **Camera-Relative Wrapping Box vs. Static World Dust:** Fixed world-space dust particles around Sol disappear as soon as the user pans or flies 30 ly away. Storing offsets relative to `Camera.EyePosition` and wrapping across `[−12, +12]` ly ensures infinite continuous dust anywhere in the 3D star chart with fixed memory (`180` vectors).
+2. **Edge-Fade Alpha Guard:** Without fading alpha near `±HalfExtent`, wrapping particles from back to front causes visible "popping" at the edges of the screen. Multiplying `edgeFade * depthFade` keeps transitions smooth.
+3. **True 3D Projected Streaks vs. 2D Screen-Space Rain:** Projecting both `offset` and `offset + streakTailWorld` creates perspective-accurate radial streaks radiating from the flight vanishing point instead of flat 2D lines.
+4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
+
+---
+
+### Commit 3 — Local Stars Navigation List (`NavigationMath.cs` & Side Panel)
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature3-3d_movement`
+
+#### Prompt 13 — Compute Local Stars with Distance, Bearing, and Path Angles
+> Create `NavigationMath.cs` to compute the 8 nearest navigable local stars around the current star with distance in light-years, equatorial bearing in degrees (`0°–360°`), and vertical path angle in degrees (`-90°–+90°`), and display them in a docked navigation side panel in `MainForm.cs`.
+
+#### Generated Code (`NavigationMath.cs`)
+```csharp
+public sealed record LocalStarRoute(
+    Star Destination,
+    double DistanceLightYears,
+    double BearingDegrees,
+    double PathDegrees);
+
+public static class NavigationMath
+{
+    private const double RadiansToDegrees = 180.0 / Math.PI;
+
+    public static LocalStarRoute CalculateRoute(Star origin, Star destination)
+    {
+        double dx = (destination.X - origin.X) * Star.ParsecsToLightYears;
+        double dy = (destination.Y - origin.Y) * Star.ParsecsToLightYears;
+        double dz = (destination.Z - origin.Z) * Star.ParsecsToLightYears;
+
+        double planarDistance = Math.Sqrt(dx * dx + dy * dy);
+        double distanceLy = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+
+        double bearing = planarDistance > 1e-9 ? Math.Atan2(dy, dx) * RadiansToDegrees : 0.0;
+        if (bearing < 0.0) bearing += 360.0;
+
+        double path = distanceLy > 1e-9 ? Math.Atan2(dz, planarDistance) * RadiansToDegrees : 0.0;
+        return new LocalStarRoute(destination, distanceLy, bearing, path);
+    }
+
+    public static IReadOnlyList<LocalStarRoute> GetNearestRoutes(
+        StarCollection collection, Star origin, int count = 8, bool properNamesOnly = false)
+    {
+        int clampedCount = Math.Clamp(count, 1, 25);
+        Vector3 originPos = origin.PositionLightYears;
+
+        return collection.GetStars(properNamesOnly)
+            .Where(s => s.Id != origin.Id)
+            .OrderBy(s => Vector3.DistanceSquared(originPos, s.PositionLightYears))
+            .Take(clampedCount)
+            .Select(s => CalculateRoute(origin, s))
+            .ToList();
+    }
+}
+```
+
+#### Engineering Critique & Decisions
+1. **`double` Precision in `NavigationMath` vs. `float` `Vector3`:** Although `GetNearestRoutes` uses `Vector3.DistanceSquared` for fast nearest-neighbor sorting, `CalculateRoute` computes `dx`, `dy`, `dz`, `Atan2`, and `Sqrt` from the raw `double` parsec coordinates to avoid single-precision rounding errors in bearings and distances.
+2. **Co-located Zero-Planar-Distance Guard:** Checking `planarDistance > 1e-9` prevents `Atan2(0, 0)` ambiguity for stars directly along the polar Z axis or coincident coordinates.
+3. **WinForms Dock Order with Right Panel:** Added `_viewport` (`DockStyle.Fill`) before `_navPanel` (`DockStyle.Right`) and `_topBar` (`DockStyle.Top`) so the 3D viewport occupies only the remaining client area cleanly without overlapping the side panel.
+4. **Verification:** `dotnet build --no-restore StarChart3D.sln` succeeded with 0 warnings and 0 errors.
+
+---
+
+### Commit 4 — Click Local Star (or 3D Star) to Animate & Update Local Star List
+
+**Timestamp:** 2026-12-11  
+**Branch:** `feature3-3d_movement`
+
+#### Prompt 14 — Click Local Star to Animate Flight and Refresh Navigation List
+> Wire single-click selection on the Local Stars `ListView` (and direct click-to-pick in the 3D viewport) so clicking a star smoothly animates the 3D camera along a dashed trajectory reticle to the destination star and updates the local stars list upon arrival, plus add a `Return to Sol` button.
+
+#### Generated Code (`StarViewportPanel.cs` click-picking & `MainForm.cs` event wiring)
+```csharp
+// StarViewportPanel.cs
+public void FlyToStar(Star destination)
+{
+    ArgumentNullException.ThrowIfNull(destination);
+    float jumpDistance = Vector3.Distance(Camera.Target, destination.PositionLightYears);
+    float duration = Math.Clamp(1.2f + jumpDistance * 0.035f, 1.3f, 3.6f);
+    _animator.StartFlightToStar(destination, Camera, arrivalDistanceLightYears: 8.5f, durationSeconds: duration);
+    EnsureFrameTimerRunning();
+    Invalidate();
+}
+
+private Star? PickStarAt(Point location)
+{
+    const float maxPickRadiusSq = 14f * 14f;
+    Star? best = null;
+    float bestScore = float.MaxValue;
+
+    foreach (ProjectedStar item in _projectedBuffer)
+    {
+        float dx = item.Screen.X - location.X;
+        float dy = item.Screen.Y - location.Y;
+        float distSq = dx * dx + dy * dy;
+        if (distSq <= maxPickRadiusSq)
+        {
+            float score = distSq + item.Depth * 0.01f;
+            if (score < bestScore) { bestScore = score; best = item.Star; }
+        }
+    }
+    return best;
+}
+```
+
+#### Engineering Critique & Decisions
+1. **Distinguishing Orbit Drag from Click-to-Select:** Both camera scanning and star picking use the left mouse button. Recording `_mouseDownPosition` and requiring `|dx| <= 4 && |dy| <= 4` on `MouseUp` ensures dragging to orbit the sky never accidentally triggers an unintended interstellar jump.
+2. **Dynamic Flight Duration Scaling:** Using a fixed 2-second animation feels slow when hopping 1.3 ly from Toliman to Proxima Centauri and rushed when flying 100 ly. Scaling `duration` via `Math.Clamp(1.2f + jumpDistance * 0.035f, 1.3f, 3.6f)` keeps both short hops and long jumps smooth.
+3. **Single-Click Navigation & Immediate Focus Return:** Using `MouseClick` with `HitTest(e.Location)` launches travel on a single click (in addition to `ItemActivate` for keyboard Enter), and refocusing `_viewport` keeps WASD/arrow camera controls active during flight.
+4. **Verification:** `dotnet build --no-restore` succeeded with 0 warnings/errors, and `--verify-data` confirmed local star distances, bearings, and path angles around Sol.
+
+---
+
+### Code Review & Critique Q&A (Feature 3)
+
+**Timestamp:** 2026-12-12  
+**Branch:** `feature3-3d_movement`
+
+#### Review Question 9 — *Now that `SpaceDustField` keeps `_frameTimer` repainting at 60 FPS, why are `DrawSpectralLegend`, `DrawControlsLegend`, `DrawHudOverlay`, and `DrawStarLabels` creating `new Font(...)`, `new Brush(...)`, and `new Pen(...)` inside `OnPaint` on every frame instead of caching them?*
+- **Critique & Fix Applied:** That was a real GDI+ allocation inefficiency in the initial 60 FPS loop: allocating native Windows font/brush/pen handles inside `OnPaint` creates ~60 allocations per second per resource and increases GC pressure. Refactored `StarViewportPanel` to cache reusable `Font`, `SolidBrush`, and `Pen` fields once at construction and dispose all of them deterministically in `Dispose(bool disposing)`.
+
+#### Review Question 10 — *In `SpaceDustField.WrapAxis`, what happens if the camera jumps a huge distance in one frame (like resetting from 1,000 ly away)—would a `while` loop spin many times instead of wrapping in $O(1)$ time with modulo math, and why is `Vector3 eye = camera.EyePosition;` still sitting unused in `Render`?*
+- **Critique & Fix Applied:** Good catch on both counts. A `while (value > HalfExtent)` loop takes $O(\Delta / \text{BoxSize})$ iterations on large single-frame camera teleports (e.g., `ResetCamera()` from 1,000 ly away). Replaced `WrapAxis` with $O(1)$ modulo wrapping `value - BoxSize * MathF.Floor((value + HalfExtent) / BoxSize)` and removed the unused `eye` local variable (and `_ = eye;` suppression) from `SpaceDustField.Render`.
+
+#### Review Question 11 — *Why does `NavigationMath.GetNearestRoutes` sort using `float` `Vector3.DistanceSquared` while `CalculateRoute` computes distance, bearing, and path using `double`? Could `float` precision ever affect closely spaced binary stars like `Gl 65A` and `Gl 65B`?*
+- **Critique & Fix Applied:** Mixing `float` sorting (`Vector3.DistanceSquared`) with `double` distance calculation creates a subtle precision mismatch for binary pairs or distant clusters whose squared distances differ only beyond ~7 significant digits. Updated `NavigationMath.GetNearestRoutes` to sort directly using `double` squared Euclidean displacement (`dx * dx + dy * dy + dz * dz` in parsecs) so the ordering precision matches `CalculateRoute`.
+
+#### Review Question 12 — *Why does `StartFlightToStar` set `_interpolateAngles = false` instead of rotating the camera toward the destination star, and what happens to `float.Lerp(_startYaw, _endYaw, eased)` if yaw angles cross $0 / 2\pi$?*
+- **Explanation:** Setting `_interpolateAngles = false` during star-to-star jumps preserves free-look: the user can drag with the mouse or use arrow keys to scan the passing starfield and dust streaks while flying, without the animator fighting their camera angle. In `StartIntroApproach`, `_startYaw` (`-0.35` rad) and `_endYaw` (`+0.6` rad) are fixed constants that do not wrap across $2\pi$; however, if arbitrary user yaw angles were ever interpolated in future extensions, shortest-arc angular wrapping (`delta = ((end - start + PI) % 2PI) - PI`) would be required to prevent spinning the long way around.
+
+#### Review Question 13 — *What happens if I fly to an unnamed star like `Gl 65A` and then turn on `Proper Names Only`, and how does `PickStarAt` avoid accidentally triggering a jump when I'm just dragging the mouse to rotate?*
+- **Explanation:**
+  - **Filter Interaction:** `_currentStar` remains `Gl 65A` (so the cyan reticle still marks your orbital position and the Local Stars list updates to show the 8 nearest proper-named neighbours around `Gl 65A`), while `StarCollection.GetStars(true)` hides the unnamed star dots from 3D projection and `PickStarAt` until you turn the filter off or fly to a proper-named star.
+  - **Drag vs. Click Guard:** `OnMouseDown` records `_mouseDownPosition`, and `OnMouseUp` only invokes `PickStarAt` and `FlyToStar` if the left mouse button moved `<= 4` pixels in both X and Y (`Math.Abs(e.X - _mouseDownPosition.X) <= 4 && Math.Abs(e.Y - _mouseDownPosition.Y) <= 4`). Any camera orbit drag skips picking completely.
 3. **Verification:** `dotnet build --no-restore` and `--verify-data` verified all 3 datasets load cleanly.

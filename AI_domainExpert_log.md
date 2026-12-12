@@ -94,3 +94,22 @@ This log records domain-specific queries and verified astronomical facts used to
   - `DA2` / `DZ` denote white dwarfs (`D` class, hot blue-white degenerate stars), distinct from lowercase `d` dwarf prefixes.
 - **B-V Color Index (`ci`) Fallback:**
   - When `spect` is blank (3,048 stars in full HYG), the photometric B-V index (`ci`, negative = hot blue, ~0.65 = yellow like Sol, >1.4 = cool red) provides a reliable fallback colour estimate.
+
+---
+
+## Entry 5 — Feature 3: 3D Interstellar Distance, Bearing, and Path Angle Calculations
+
+**Timestamp:** 2026-12-11
+
+### Domain Query
+> Given two stars at heliocentric equatorial Cartesian coordinates $(x_1, y_1, z_1)$ and $(x_2, y_2, z_2)$ in parsecs, how do we calculate interstellar distance in light-years, equatorial bearing in degrees ($0^\circ\text{--}360^\circ$), and vertical path inclination in degrees ($-90^\circ\text{--}+90^\circ$)?
+
+### Domain Findings & Verification
+- **Displacement Vector in Light-Years:**
+  $$\Delta x = (x_2 - x_1)\cdot 3.26156, \quad \Delta y = (y_2 - y_1)\cdot 3.26156, \quad \Delta z = (z_2 - z_1)\cdot 3.26156$$
+- **Euclidean 3D Distance (Light-Years):**
+  $$d = \sqrt{\Delta x^2 + \Delta y^2 + \Delta z^2}$$
+- **Bearing (Equatorial Azimuth, $0^\circ\text{--}360^\circ$):**
+  - $\text{bearing} = \operatorname{atan2}(\Delta y, \Delta x) \cdot \frac{180}{\pi}$, wrapped to $[0^\circ, 360^\circ)$ by adding $360^\circ$ when negative. Notice that from Sol $(0, 0, 0)$, this matches the star's Right Ascension angle ($\text{RA}_h \times 15^\circ$).
+- **Path (Vertical Inclination / Declination-equivalent, $-90^\circ\text{--}+90^\circ$):**
+  - $\text{planar} = \sqrt{\Delta x^2 + \Delta y^2}$, $\text{path} = \operatorname{atan2}(\Delta z, \text{planar}) \cdot \frac{180}{\pi}$. From Sol, this corresponds directly to the star's Declination (e.g., Proxima Centauri at $\text{Dec} \approx -62.7^\circ$ gives Path $\approx -62.7^\circ$).

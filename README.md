@@ -38,16 +38,19 @@ I chose this setup over unguided "vibe programming" or inline-only autocomplete 
      ```
 
 ### Project Overview & Class Structure
-*(To be expanded as Features 3–4 are implemented.)*
+*(To be expanded in Feature 4.)*
 - `01Assignment1_AIprogramming_3DstarChart/StarChart3D/`
   - `Program.cs` — Application entry point (`STAThread`, WinForms initialization, and `--verify-data` CLI check).
-  - `MainForm.cs` — Main application window hosting the toolbar controls (proper-name filter, label toggle, reset view) and 3D viewport.
+  - `MainForm.cs` — Main application window hosting the toolbar controls, docked Local Stars navigation panel, and 3D viewport.
   - `Star.cs` — Domain model for a star (`Id`, catalogue IDs, `ProperName`, `CatalogueName`, `DisplayName`, `HasProperName`, RA/Dec, parsecs & light-years `PositionLightYears`, magnitudes, spectral class).
   - `CatalogueNameGenerator.cs` — Generates deterministic astronomical catalogue designations (Bayer/Flamsteed, Gliese, HIP, HD, HR, HYG) with binary-component disambiguation.
   - `StarCollection.cs` — Header-mapped, quote-aware HYG CSV loader, sentinel filter, and spatial/name query repository.
-  - `Camera3D.cs` — 3D perspective camera (yaw/pitch scan, pan, exponential distance zoom, and world-to-screen projection).
+  - `Camera3D.cs` — 3D perspective camera (yaw/pitch scan, pan, exponential distance zoom, pose animation hook, and world-to-screen projection).
   - `SpectralColorMapper.cs` — Maps MK spectral classes (`O..M`, `D`, `W`, `C/R/N/S`, `sd`/`d` prefixes) and B-V colour indices to display colours.
-  - `StarViewportPanel.cs` — Double-buffered 3D star chart viewport with overlap-free labels, spectral legend, and mouse/keyboard navigation.
+  - `StarFlightAnimator.cs` — Cubic ease-in-out 3D trajectory animator for initial approach and star-to-star jumps.
+  - `SpaceDustField.cs` — Camera-relative 3D cosmic dust simulation with velocity-scaled flight streaks.
+  - `NavigationMath.cs` — Computes interstellar distance (ly), equatorial bearing (`0°–360°`), and vertical path inclination (`-90°–+90°`) for nearest local stars.
+  - `StarViewportPanel.cs` — Double-buffered 3D star chart viewport with overlap-free labels, spectral legend, dust particles, star click-picking, trajectory reticle, and mouse/keyboard navigation.
   - `Data/*.csv` — Bundled HYG star datasets (`hyg_stars.csv` with 10,306 stars, `bigstarchart.csv` with 2,000 stars, and `starchart.csv` with 499 rows / 493 valid after filtering unknown-parallax sentinels), switchable at runtime via the toolbar selector.
 
 ---

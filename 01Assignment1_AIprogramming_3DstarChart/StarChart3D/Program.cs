@@ -36,19 +36,19 @@ internal static class Program
         Star? tauCeti = collection.FindById(8087);
         Star? cyg61A = collection.FindById(103879);
         Star? cyg61B = collection.FindById(103883);
-        IReadOnlyList<Star> nearest = sol is not null
-            ? collection.GetNearestStars(sol.PositionLightYears, 5, sol)
-            : Array.Empty<Star>();
 
         Console.WriteLine($"Default loaded stars: {collection.Count} (Proper-named: {collection.ProperNamedCount}, Skipped: {collection.SkippedRowCount})");
         Console.WriteLine($"Sol: {sol}");
         Console.WriteLine($"Tau Ceti (unnamed in HYG proper): {tauCeti}");
         Console.WriteLine($"61 Cyg A: {cyg61A}");
         Console.WriteLine($"61 Cyg B: {cyg61B}");
-        Console.WriteLine("Nearest 5 stars to Sol:");
-        foreach (Star star in nearest)
+        Console.WriteLine("Nearest 8 local routes from Sol (Dist / Bearing / Path):");
+        if (sol is not null)
         {
-            Console.WriteLine($"  - {star}");
+            foreach (LocalStarRoute route in NavigationMath.GetNearestRoutes(collection, sol, 8))
+            {
+                Console.WriteLine($"  - {route.Destination.DisplayName,-18} {route.DistanceLightYears,6:F2} ly | Brg {route.BearingDegrees,5:F1}° | Path {route.PathDegrees,+5:F1}°");
+            }
         }
 
         return collection.Count >= 2000 && sol is not null && datasets.Count >= 3 ? 0 : 1;
