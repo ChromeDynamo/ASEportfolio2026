@@ -11,4 +11,10 @@
     <RootNamespace>StarChart3D</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Content Include="Data\hyg_stars.csv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
 </Project>

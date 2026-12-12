@@ -7,11 +7,43 @@ internal static class Program
 {
     /// <summary>
     /// The main entry point for the application.
+    /// Passing <c>--verify-data</c> runs a headless data-loading verification check and exits.
     /// </summary>
     [STAThread]
-    static void Main()
+    static int Main(string[] args)
     {
+        if (args.Contains("--verify-data", StringComparer.OrdinalIgnoreCase))
+        {
+            return VerifyStarData();
+        }
+
         ApplicationConfiguration.Initialize();
         Application.Run(new MainForm());
+        return 0;
+    }
+
+    private static int VerifyStarData()
+    {
+        StarCollection collection = StarCollection.LoadDefault();
+        Star? sol = collection.FindById(0);
+        Star? tauCeti = collection.FindById(8087);
+        Star? cyg61A = collection.FindById(103879);
+        Star? cyg61B = collection.FindById(103883);
+        IReadOnlyList<Star> nearest = sol is not null
+            ? collection.GetNearestStars(sol.PositionLightYears, 5, sol)
+            : Array.Empty<Star>();
+
+        Console.WriteLine($"Loaded stars: {collection.Count} (Proper-named: {collection.ProperNamedCount}, Skipped: {collection.SkippedRowCount})");
+        Console.WriteLine($"Sol: {sol}");
+        Console.WriteLine($"Tau Ceti (unnamed in HYG proper): {tauCeti}");
+        Console.WriteLine($"61 Cyg A: {cyg61A}");
+        Console.WriteLine($"61 Cyg B: {cyg61B}");
+        Console.WriteLine("Nearest 5 stars to Sol:");
+        foreach (Star star in nearest)
+        {
+            Console.WriteLine($"  - {star}");
+        }
+
+        return collection.Count >= 2000 && sol is not null ? 0 : 1;
     }
 }

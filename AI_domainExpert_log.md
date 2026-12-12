@@ -32,3 +32,42 @@ This log records domain-specific queries and verified astronomical facts used to
 3. **Missing Spectral Classes & Unnamed Stars:**
    - 3,048 stars in the full catalogue have an empty `spect` field, so the colour mapper must have a safe default/unknown colour.
    - Most stars (~99.6% of HYG) have an empty `proper` field, so a deterministic astronomical catalogue naming strategy (preferring Bayer/Flamsteed + constellation `bf`, Gliese `gl`, Hipparcos `HIP <id>`, Henry Draper `HD <id>`, or `HYG <id>`) is needed.
+
+---
+
+## Entry 2 — Feature 1: Curating Local Star Data & Spectral Prefix Observations
+
+**Timestamp:** 2026-12-07
+
+### Domain Query
+> How should we curate a local subset of `hygdata_v41.csv` with at least 2,000 real stars for responsive 3D rendering, and what real-world formatting anomalies appear in `bf` and `spect` columns?
+
+### Domain Findings & Verification
+- **Curated Dataset (`Data/hyg_stars.csv`):**
+  - Filtered `hygdata_v41.csv` to exclude sentinel `dist >= 99999` (unknown parallax) and selected the union of:
+    1. All stars with a `proper` name (`461` stars with valid distances),
+    2. All stars within `40` parsecs / ~130.5 light-years of Sol (`5,984` stars),
+    3. All naked-eye bright stars with `mag <= 6.0` (`4,966` stars).
+  - Sorted ascending by distance from Sol (`id = 0` first). Total: **10,306 real stars** (461 proper-named, 9,845 unnamed), ~2.86 MB on disk.
+- **Observed Data Quirks in `hyg_stars.csv`:**
+  - `bf` strings contain irregular padding and concatenated Flamsteed+Bayer tokens, e.g., `"61    Cyg"` and `"52Tau Cet"`.
+  - Multiple components in a binary system share the same `bf` value (e.g., `61 Cyg A` (`id=103879`) and `61 Cyg B` (`id=103883`) both have `bf = "61    Cyg"` and `flam = "61"`, `con = "Cyg"`, while `gl` differentiates them as `"Gl 820A"` and `"Gl 820B"`).
+  - Famous stars such as Tau Ceti (`id=8087`) have an empty `proper` field in HYG v4.1 because "Tau Ceti" is a Bayer designation rather than an IAU proper name.
+  - `spect` first characters include lowercase dwarf/subdwarf/peculiar prefixes (`a`, `d`, `f`, `g`, `k`, `m`, `p`, `s`) such as `dM5.5e` (Gl 65A/B) and white dwarf `DA2` (Sirius B / Gl 244B), which must be accounted for when mapping spectral class colours in Feature 2.
+
+---
+
+## Entry 3 — Feature 1: Astronomical Catalogue Naming Hierarchy
+
+**Timestamp:** 2026-12-07
+
+### Domain Query
+> What is the standard astronomical precedence for naming stars that lack a traditional IAU proper name?
+
+### Domain Findings & Verification
+1. **Bayer Designation** (`Bayer` + `Constellation`, e.g., `Tau Cet`, `Eps Ind`) — Greek letter abbreviation plus 3-letter IAU constellation code.
+2. **Flamsteed Designation** (`Flamsteed` + `Constellation`, e.g., `61 Cyg`) — Numerical star position within the constellation.
+3. **Gliese Catalogue of Nearby Stars** (`Gl`, e.g., `Gl 65A`, `Gl 244B`, `GJ 1111`) — Standard designation for nearby red/white dwarfs lacking Bayer/Flamsteed labels.
+4. **Hipparcos (`HIP`), Henry Draper (`HD`), Harvard Revised (`HR`)** — Large astrometric/spectroscopic survey numbers when brighter/nearby designations are absent.
+5. **HYG Database ID (`HYG <id>`)** — Guaranteed unique fallback.
+- **Multi-star systems:** Companion stars (`Component >= 2`) must receive a component suffix (`B`, `C`, etc.) or unique disambiguator so binary pairs like `61 Cyg` (`id=103879`) and `61 Cyg B` (`id=103883`) do not collide.
