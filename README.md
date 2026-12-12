@@ -3,7 +3,7 @@
 
 Fill in your details and get them correct, delete this line when done. Correctly filling in ReadMe.md is generously part of the marking scheme!
 # Name: Ranish Kumar Shrestha
-# Group: E (The British College)
+# Group: E (The British College Kathmandu)
 # Course: Computing
 # Tutor: Ankit Thapa
 
